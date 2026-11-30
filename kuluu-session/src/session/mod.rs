@@ -663,18 +663,13 @@ async fn run_map_session(
     // than a false InZone.
     // vendor/server/src/map/packets/s2c/0x00a_login.cpp
     if self_pos_seeded {
-        emit_stage(event_tx, Stage::InZone);
-        let _ = event_tx.send(AgentEvent::Diagnostics {
-            diagnostics: Diagnostics {
-                stage: Some(Stage::InZone),
-                blowfish_status: Some(BlowfishStatus::Accepted),
-                sync_in: Some(server_last_seq),
-                sync_out: Some(datagram_header_id(sub_seq)),
-                last_server_packet_age_ms: Some(0),
-                cert_sha256,
-                map_server_addr: Some(map.server_addr().to_string()),
-            },
-        });
+        announce_in_zone(
+            event_tx,
+            server_last_seq,
+            datagram_header_id(sub_seq),
+            cert_sha256.clone(),
+            map.server_addr(),
+        );
     } else {
         tracing::warn!("bootstrap completed without a self position seed — staying in Zoning");
     }
@@ -692,6 +687,7 @@ async fn run_map_session(
         self_act_index,
         cmd_rx,
         event_tx.clone(),
+        cert_sha256,
         cfg.user_driven_events,
         name_cache,
         target_cache,
@@ -2696,6 +2692,7 @@ async fn keepalive_loop(
     mut self_act_index: Option<u16>,
     cmd_rx: &mut mpsc::Receiver<AgentCommand>,
     event_tx: broadcast::Sender<AgentEvent>,
+    cert_sha256: Option<String>,
     user_driven_events: bool,
     mut name_cache: std::collections::HashMap<u32, String>,
     mut target_cache: std::collections::HashMap<u16, u32>,
@@ -5098,6 +5095,7 @@ async fn keepalive_loop(
                             }
 
                             let prev_self_pos = self_pos.pos;
+                            let seeded_before = self_pos_seeded;
                             handle_sub_packet(
                                 &sub,
                                 &event_tx,
@@ -5125,6 +5123,18 @@ async fn keepalive_loop(
                                 &mut shop_session,
                                 None,
                             );
+                            // A slow map server answers c2s 0x00A after the bootstrap
+                            // drains end, so the claim withheld there is made here.
+                            // vendor/server/src/map/packets/c2s/0x00a_login.cpp GP_CLI_COMMAND_LOGIN::process
+                            if !seeded_before && self_pos_seeded {
+                                announce_in_zone(
+                                    &event_tx,
+                                    server_last_seq,
+                                    datagram_header_id(sub_seq),
+                                    cert_sha256.clone(),
+                                    map.server_addr(),
+                                );
+                            }
 
                             if sub.opcode == ffxi_proto::map::s2c::BATTLE2 {
                                 if let Some(h) = decode_battle2_header(sub.data) {
@@ -5140,10 +5150,12 @@ async fn keepalive_loop(
 
                             if sub.opcode == ffxi_proto::map::s2c::CHAR_PC {
                                 if let Ok(head) = decode::PosHead::decode(sub.data) {
-                                    if head.unique_no == self_char_id {
+                                    // The packet that seeds the position is not a
+                                    // correction of a local one: there is nothing to keep.
+                                    if head.unique_no == self_char_id && seeded_before {
                                         let server_pos = self_pos.pos;
-                                        let refuse_snap = self_pos_seeded
-                                            && std::time::Instant::now() < zone_in_settle_until;
+                                        let refuse_snap =
+                                            std::time::Instant::now() < zone_in_settle_until;
                                         match reconcile_self_pos(prev_self_pos, server_pos, refuse_snap) {
                                             SelfPosReconcile::KeepLocal => {
 
@@ -5282,6 +5294,27 @@ fn parse_logout_addr(
 
 fn emit_stage(tx: &broadcast::Sender<AgentEvent>, stage: Stage) {
     let _ = tx.send(AgentEvent::StageChanged { stage });
+}
+
+fn announce_in_zone(
+    tx: &broadcast::Sender<AgentEvent>,
+    sync_in: u16,
+    sync_out: u16,
+    cert_sha256: Option<String>,
+    map_server_addr: std::net::SocketAddr,
+) {
+    emit_stage(tx, Stage::InZone);
+    let _ = tx.send(AgentEvent::Diagnostics {
+        diagnostics: Diagnostics {
+            stage: Some(Stage::InZone),
+            blowfish_status: Some(BlowfishStatus::Accepted),
+            sync_in: Some(sync_in),
+            sync_out: Some(sync_out),
+            last_server_packet_age_ms: Some(0),
+            cert_sha256,
+            map_server_addr: Some(map_server_addr.to_string()),
+        },
+    });
 }
 
 pub async fn run_event_folder(

@@ -4582,6 +4582,7 @@ pub(super) fn bootstrap_acceptance_contract() {
                 BootstrapReply::SelfPositionOnly,
                 BootstrapReply::SelfLogin,
                 BootstrapReply::DelayedSelfLogin,
+                BootstrapReply::SelfPositionAfterBootstrap,
             ] {
                 bootstrap_scenario(scenario).await;
             }
@@ -4659,6 +4660,7 @@ enum BootstrapReply {
     SelfPositionOnly,
     SelfLogin,
     DelayedSelfLogin,
+    SelfPositionAfterBootstrap,
 }
 
 /// Drives one bootstrap scenario against a fake map server. The bootstrap
@@ -4673,6 +4675,13 @@ enum BootstrapReply {
 /// Docker/WSL2 DNAT pin, which would collide on the pinned port. Post-
 /// bootstrap packets (GROUP_LIST_REQ, CLISTATUS) are sent unconditionally, so
 /// every scenario sends more than the two bootstraps.
+/// SelfPositionAfterBootstrap is the slow-server case: the seed arrives only
+/// after the last bootstrap c2s (CLISTATUS), so the keepalive loop must make
+/// the InZone claim that the bootstrap withheld, and must keep the seeded
+/// position instead of reconciling it against the unplaced origin. Its fake
+/// server asks for a Snapshot once the seed is processed; that reply reports
+/// the session position, and its own Connected marks where the claim under
+/// test must already have been made.
 async fn bootstrap_scenario(scenario: BootstrapReply) {
     use ffxi_proto::map::s2c;
     use std::sync::{
@@ -4687,6 +4696,8 @@ async fn bootstrap_scenario(scenario: BootstrapReply) {
     const EXPECTED_BOOTSTRAPS: usize = BOOTSTRAP_DATAGRAMS;
     const CASE_TIMEOUT: Duration = FIXTURE_CASE_TIMEOUT;
     const DELAYED_LOGIN: Duration = Duration::from_millis(900);
+    const LAST_BOOTSTRAP_C2S: usize = EXPECTED_BOOTSTRAPS + 3;
+    const CONNECTED_BEFORE_SNAPSHOT: usize = 1;
 
     let packet = fixture_packet;
     let server_cooperates = matches!(
@@ -4699,12 +4710,15 @@ async fn bootstrap_scenario(scenario: BootstrapReply) {
             | BootstrapReply::SelfPositionOnly
             | BootstrapReply::SelfLogin
             | BootstrapReply::DelayedSelfLogin
+            | BootstrapReply::SelfPositionAfterBootstrap
     );
+    let late_seed = matches!(scenario, BootstrapReply::SelfPositionAfterBootstrap);
     let self_body = login_fixture_body(PLAYER, POSITION);
     let login = packet(s2c::LOGIN, &self_body);
     let self_position = packet(s2c::CHAR_PC, &self_body);
+    let late_position = self_position.clone();
     let initial = match scenario {
-        BootstrapReply::Silent => None,
+        BootstrapReply::Silent | BootstrapReply::SelfPositionAfterBootstrap => None,
         BootstrapReply::MalformedLogin => Some(packet(s2c::LOGIN, &[0; 4])),
         BootstrapReply::OtherLoginWithSelfPosition => {
             let mut wrong = self_body.clone();
@@ -4720,6 +4734,12 @@ async fn bootstrap_scenario(scenario: BootstrapReply) {
     let address = server.local_addr().unwrap();
     let outgoing = Arc::new(AtomicUsize::new(0));
     let observed = outgoing.clone();
+    let (commands, mut command_rx) = mpsc::channel(1);
+    if !late_seed {
+        commands.send(AgentCommand::Disconnect).await.unwrap();
+    }
+    let (events, mut event_rx) = broadcast::channel(256);
+    let mut seed_watch = events.subscribe();
     let fake = tokio::spawn(async move {
         let mut bytes = vec![0; ffxi_proto::map::MAX_DATAGRAM];
         let mut peer = None;
@@ -4754,7 +4774,28 @@ async fn bootstrap_scenario(scenario: BootstrapReply) {
                         .await
                         .unwrap();
                 }
-            } else if !matches!(scenario, BootstrapReply::Silent) {
+            } else if late_seed && count == LAST_BOOTSTRAP_C2S {
+                peer.as_ref()
+                    .unwrap()
+                    .send_encrypted(&late_position, count as u16 + 1, 0)
+                    .await
+                    .unwrap();
+                loop {
+                    if let AgentEvent::EntityUpserted {
+                        entity,
+                        pos_present: true,
+                    } = seed_watch.recv().await.unwrap()
+                    {
+                        if entity.id == PLAYER {
+                            break;
+                        }
+                    }
+                }
+                commands.send(AgentCommand::Snapshot).await.unwrap();
+                commands.send(AgentCommand::Disconnect).await.unwrap();
+            } else if !matches!(scenario, BootstrapReply::Silent)
+                && !(late_seed && count > LAST_BOOTSTRAP_C2S)
+            {
                 if server_cooperates {
                     peer.as_ref()
                         .unwrap()
@@ -4777,9 +4818,6 @@ async fn bootstrap_scenario(scenario: BootstrapReply) {
         auth_code: crate::auth_client::LobbyAuthCode::NONE,
     };
     let bootstrap = fixture_bootstrap();
-    let (commands, mut command_rx) = mpsc::channel(1);
-    commands.send(AgentCommand::Disconnect).await.unwrap();
-    let (events, mut event_rx) = broadcast::channel(256);
     let outcome = tokio::time::timeout(
         CASE_TIMEOUT,
         run_map_session(
@@ -4804,14 +4842,23 @@ async fn bootstrap_scenario(scenario: BootstrapReply) {
         "fake map server panicked"
     );
     assert!(outcome.is_ok(), "{scenario:?}: {outcome:?}");
+    let seed_position = Vec3 {
+        x: POSITION[0],
+        y: POSITION[2],
+        z: POSITION[1],
+    };
     let mut saw_in_zone = false;
     let mut saw_accepted = false;
     let mut saw_seed = false;
+    let mut connected = 0;
+    let mut reported_position = None;
     while let Ok(event) = event_rx.try_recv() {
         match event {
+            AgentEvent::Connected { .. } => connected += 1,
             AgentEvent::StageChanged {
                 stage: Stage::InZone,
-            } => saw_in_zone = true,
+            } => saw_in_zone |= connected <= CONNECTED_BEFORE_SNAPSHOT,
+            AgentEvent::PositionChanged { pos } => reported_position = Some(pos.pos),
             AgentEvent::Diagnostics { diagnostics } => {
                 saw_accepted |= diagnostics.blowfish_status == Some(BlowfishStatus::Accepted);
             }
@@ -4819,15 +4866,13 @@ async fn bootstrap_scenario(scenario: BootstrapReply) {
                 entity,
                 pos_present: true,
             } if entity.id == PLAYER => {
-                saw_seed |= entity.pos
-                    == Vec3 {
-                        x: POSITION[0],
-                        y: POSITION[2],
-                        z: POSITION[1],
-                    };
+                saw_seed |= entity.pos == seed_position;
             }
             _ => {}
         }
+    }
+    if late_seed {
+        assert_eq!(reported_position, Some(seed_position), "{scenario:?}");
     }
     assert_eq!(saw_in_zone, position_seeded, "{scenario:?}");
     assert_eq!(saw_accepted, position_seeded, "{scenario:?}");
