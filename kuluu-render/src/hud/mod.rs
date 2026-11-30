@@ -440,6 +440,7 @@ impl Plugin for HudPlugin {
             (
                 command_menu::command_menu_close_system.after(window::hud_window_press_system),
                 menu::menu_wheel_scroll_system.before(menu::update_main_menu),
+                menu::menu_scrollbar_system.before(menu::update_main_menu),
             ),
         );
 

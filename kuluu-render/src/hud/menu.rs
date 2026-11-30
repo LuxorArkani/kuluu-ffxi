@@ -907,6 +907,13 @@ pub struct MainMenuScrollTrack;
 #[derive(Component)]
 pub struct MainMenuScrollThumb;
 
+/// The parts of the track above and below the thumb. A press on one moves the list a page.
+#[derive(Component)]
+pub struct MainMenuScrollAbove;
+
+#[derive(Component)]
+pub struct MainMenuScrollBelow;
+
 const SCROLL_TRACK_WIDTH_PX: f32 = 6.0;
 const SCROLL_TRACK_GAP_PX: f32 = 8.0;
 const SCROLL_RADIUS_PX: f32 = 3.0;
@@ -979,6 +986,7 @@ fn spawn_list_window(parent: &mut ChildSpawnerCommands) {
                     Node {
                         width: Val::Px(SCROLL_TRACK_WIDTH_PX),
                         flex_shrink: 0.0,
+                        flex_direction: FlexDirection::Column,
                         display: Display::None,
                         border_radius: BorderRadius::all(Val::Px(SCROLL_RADIUS_PX)),
                         ..default()
@@ -986,12 +994,28 @@ fn spawn_list_window(parent: &mut ChildSpawnerCommands) {
                 ))
                 .with_children(|track| {
                     track.spawn((
+                        MainMenuScrollAbove,
+                        Node {
+                            width: Val::Percent(100.0),
+                            flex_shrink: 0.0,
+                            ..default()
+                        },
+                    ));
+                    track.spawn((
                         MainMenuScrollThumb,
                         BackgroundColor(theme::FRAME_EDGE),
                         Node {
-                            position_type: PositionType::Absolute,
                             width: Val::Percent(100.0),
+                            flex_shrink: 0.0,
                             border_radius: BorderRadius::all(Val::Px(SCROLL_RADIUS_PX)),
+                            ..default()
+                        },
+                    ));
+                    track.spawn((
+                        MainMenuScrollBelow,
+                        Node {
+                            width: Val::Percent(100.0),
+                            flex_grow: 1.0,
                             ..default()
                         },
                     ));
@@ -1562,9 +1586,17 @@ pub fn update_main_menu(
         ),
     >,
     mut scroll_q: Query<
-        (&mut Node, Has<MainMenuScrollThumb>),
         (
-            Or<(With<MainMenuScrollTrack>, With<MainMenuScrollThumb>)>,
+            &mut Node,
+            Has<MainMenuScrollTrack>,
+            Has<MainMenuScrollThumb>,
+        ),
+        (
+            Or<(
+                With<MainMenuScrollTrack>,
+                With<MainMenuScrollThumb>,
+                With<MainMenuScrollAbove>,
+            )>,
             Without<MainMenu>,
             Without<MainMenuPane>,
             Without<MainMenuRow>,
@@ -1644,9 +1676,9 @@ pub fn update_main_menu(
     let (total, viewport_start) =
         resolve_viewport(view.kind, view.cursor, &dynamic, settings.dlss_supported);
     let window = visible_window(view.kind, total);
-    for (mut scroll_node, is_thumb) in scroll_q.iter_mut() {
+    for (mut scroll_node, is_track, is_thumb) in scroll_q.iter_mut() {
         let scrolls = total > window && total > 0;
-        if !is_thumb {
+        if is_track {
             let want = if scrolls {
                 Display::Flex
             } else {
@@ -1656,11 +1688,10 @@ pub fn update_main_menu(
                 scroll_node.display = want;
             }
         } else if scrolls {
-            let top = Val::Percent(viewport_start as f32 / total as f32 * 100.0);
-            let height = Val::Percent(window as f32 / total as f32 * 100.0);
-            if scroll_node.top != top {
-                scroll_node.top = top;
-            }
+            // The part above the thumb is as tall as the rows above the view; the thumb is as tall
+            // as the view. The part below takes what is left.
+            let rows = if is_thumb { window } else { viewport_start };
+            let height = Val::Percent(rows as f32 / total as f32 * 100.0);
             if scroll_node.height != height {
                 scroll_node.height = height;
             }
@@ -1783,6 +1814,107 @@ fn held_scroll_start(kind: MenuKind, cursor: usize, total: usize) -> usize {
     start
 }
 
+/// Move the list window to `start`, and bring the cursor with it only when it would leave the view.
+fn scroll_list_to(mode: &mut ResMut<InputMode>, kind: MenuKind, start: usize, total: usize) {
+    let max_start = total.saturating_sub(DYNAMIC_VISIBLE_ROWS);
+    let start = start.min(max_start);
+    store_scroll_start(kind, start);
+    let InputMode::Menu(stack) = &**mode else {
+        return;
+    };
+    let Some(cursor) = stack.current().map(|level| level.cursor) else {
+        return;
+    };
+    let in_view = cursor.clamp(start, start + DYNAMIC_VISIBLE_ROWS - 1);
+    if in_view != cursor {
+        if let InputMode::Menu(stack) = &mut **mode {
+            if let Some(level) = stack.current_mut() {
+                level.cursor = in_view;
+            }
+        }
+    }
+}
+
+/// The list page that the scrollbar and the wheel move, with its row count.
+fn scrollable_list(
+    mode: &InputMode,
+    settings: &GraphicsSettings,
+    dynamic: &DynamicMenu,
+) -> Option<(MenuKind, usize)> {
+    if !root_grouped() {
+        return None;
+    }
+    let InputMode::Menu(stack) = mode else {
+        return None;
+    };
+    let kind = stack.current()?.kind;
+    if kind == MenuKind::Root || renders_bespoke_screen(kind) {
+        return None;
+    }
+    let total = entry_count(kind, dynamic, settings.dlss_supported);
+    (total > DYNAMIC_VISIBLE_ROWS).then_some((kind, total))
+}
+
+/// A press on the track moves the list one page. A drag on the thumb moves the list with the
+/// pointer.
+pub fn menu_scrollbar_system(
+    mut presses: MessageReader<PointerPress>,
+    mut drag_starts: MessageReader<bevy::picking::events::PointerDragStart>,
+    mut drags: MessageReader<bevy::picking::events::PointerDrag>,
+    above: Query<(), With<MainMenuScrollAbove>>,
+    below: Query<(), With<MainMenuScrollBelow>>,
+    thumbs: Query<(), With<MainMenuScrollThumb>>,
+    tracks: Query<&ComputedNode, With<MainMenuScrollTrack>>,
+    ui_scale: Option<Res<UiScale>>,
+    settings: Res<GraphicsSettings>,
+    dynamic: Res<DynamicMenu>,
+    mut mode: ResMut<InputMode>,
+    mut drag_origin: Local<usize>,
+) {
+    use bevy::picking::pointer::PointerButton;
+    let page: i64 = presses
+        .read()
+        .filter(|press| press.button == PointerButton::Primary)
+        .find_map(|press| {
+            if above.contains(press.entity) {
+                Some(-1)
+            } else if below.contains(press.entity) {
+                Some(1)
+            } else {
+                None
+            }
+        })
+        .unwrap_or(0);
+    let started = drag_starts
+        .read()
+        .any(|start| start.button == PointerButton::Primary && thumbs.contains(start.entity));
+    let dragged = drags
+        .read()
+        .filter(|drag| drag.button == PointerButton::Primary && thumbs.contains(drag.entity))
+        .map(|drag| drag.distance.y)
+        .last();
+    let Some((kind, total)) = scrollable_list(&mode, &settings, &dynamic) else {
+        return;
+    };
+    let current = stored_scroll_start(kind) as i64;
+    if started {
+        *drag_origin = current as usize;
+    }
+    if page != 0 {
+        let step = page * (DYNAMIC_VISIBLE_ROWS as i64 - 1);
+        scroll_list_to(&mut mode, kind, (current + step).max(0) as usize, total);
+    }
+    if let (Some(distance), Ok(track)) = (dragged, tracks.single()) {
+        let scale = ui_scale.map_or(1.0, |s| s.0).max(f32::EPSILON);
+        let track_px = track.size().y * track.inverse_scale_factor();
+        if track_px > 0.0 {
+            let rows = (distance / scale / track_px * total as f32).round() as i64;
+            let start = (*drag_origin as i64 + rows).max(0) as usize;
+            scroll_list_to(&mut mode, kind, start, total);
+        }
+    }
+}
+
 /// The mouse wheel moves the list window. The cursor follows only when it would leave the view.
 pub fn menu_wheel_scroll_system(
     mut wheel: MessageReader<bevy::input::mouse::MouseWheel>,
@@ -1791,34 +1923,15 @@ pub fn menu_wheel_scroll_system(
     dynamic: Res<DynamicMenu>,
 ) {
     let notches: f32 = wheel.read().map(|event| event.y).sum();
-    if notches == 0.0 || !root_grouped() {
+    if notches == 0.0 {
         return;
     }
-    let InputMode::Menu(stack) = &*mode else {
+    let Some((kind, total)) = scrollable_list(&mode, &settings, &dynamic) else {
         return;
     };
-    let Some((kind, cursor)) = stack.current().map(|level| (level.kind, level.cursor)) else {
-        return;
-    };
-    if kind == MenuKind::Root || renders_bespoke_screen(kind) {
-        return;
-    }
-    let total = entry_count(kind, &dynamic, settings.dlss_supported);
-    if total <= DYNAMIC_VISIBLE_ROWS {
-        return;
-    }
-    let max_start = total - DYNAMIC_VISIBLE_ROWS;
     let rows = (-notches * WHEEL_SCROLL_ROWS).round() as i64;
-    let start = (stored_scroll_start(kind) as i64 + rows).clamp(0, max_start as i64) as usize;
-    store_scroll_start(kind, start);
-    let in_view = cursor.clamp(start, start + DYNAMIC_VISIBLE_ROWS - 1);
-    if in_view != cursor {
-        if let InputMode::Menu(stack) = &mut *mode {
-            if let Some(level) = stack.current_mut() {
-                level.cursor = in_view;
-            }
-        }
-    }
+    let start = (stored_scroll_start(kind) as i64 + rows).max(0) as usize;
+    scroll_list_to(&mut mode, kind, start, total);
 }
 
 fn visible_window(kind: MenuKind, total: usize) -> usize {
