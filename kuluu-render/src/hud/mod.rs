@@ -435,6 +435,13 @@ impl Plugin for HudPlugin {
             )
                 .chain(),
         );
+        app.add_systems(
+            Update,
+            (
+                command_menu::command_menu_close_system.after(window::hud_window_press_system),
+                menu::menu_wheel_scroll_system.before(menu::update_main_menu),
+            ),
+        );
 
         app.add_systems(
             Update,

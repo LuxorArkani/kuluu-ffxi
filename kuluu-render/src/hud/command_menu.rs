@@ -10,24 +10,27 @@ use bevy::ui_widgets::Button;
 
 use crate::hud::menu::{self, MenuRowActivated};
 use crate::hud::style::{self, theme};
+use crate::hud::window::{self, HudWindow, HudWindowCloseRequested};
 use crate::input_mode::{InputMode, MenuKind};
 
 const PANEL_TITLE: &str = "Menu";
-const TITLE_FONT_PX: f32 = 18.0;
-const HEADER_FONT_PX: f32 = 13.0;
+const TITLE_FONT_PX: f32 = 16.0;
+const HEADER_FONT_PX: f32 = 12.0;
 const ENTRY_FONT_PX: f32 = 15.0;
 const COLUMN_WIDTH_PX: f32 = 150.0;
 const COLUMN_GAP_PX: f32 = 18.0;
-const TITLE_GAP_PX: f32 = 8.0;
-const HEADER_GAP_PX: f32 = 4.0;
+const HEADER_GAP_PX: f32 = 3.0;
+const HEADER_BOTTOM_PX: f32 = 4.0;
 const ENTRY_PAD_X_PX: f32 = 8.0;
 const ENTRY_PAD_Y_PX: f32 = 3.0;
-const PANEL_PAD_PX: f32 = 16.0;
-/// Above the HUD panels, which sit at the default layer.
-const PANEL_Z: i32 = 20;
+const ENTRY_RADIUS_PX: f32 = 3.0;
+const COLUMNS_PAD_PX: f32 = 6.0;
 
 #[derive(Component)]
 pub struct CommandMenuRoot;
+
+#[derive(Component)]
+pub struct CommandMenuPanel;
 
 /// One command; `index` is its place in the Root entry list.
 #[derive(Component)]
@@ -36,37 +39,33 @@ pub struct CommandMenuEntry {
 }
 
 pub fn spawn_command_menu(mut commands: Commands) {
-    let (mut frame, frame_bg, frame_border) = style::window_frame();
-    frame.padding = UiRect::all(Val::Px(PANEL_PAD_PX));
-    frame.row_gap = Val::Px(TITLE_GAP_PX);
     commands
         .spawn((
             crate::components::InGameEntity,
             CommandMenuRoot,
-            GlobalZIndex(PANEL_Z),
-            Node {
-                position_type: PositionType::Absolute,
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                display: Display::None,
-                ..default()
-            },
+            window::centring_container(),
         ))
         .with_children(|screen| {
             screen
-                .spawn((frame, frame_bg, frame_border))
+                .spawn((
+                    CommandMenuPanel,
+                    HudWindow::default(),
+                    window::window_frame(),
+                ))
                 .with_children(|panel| {
-                    panel.spawn((
-                        Text::new(PANEL_TITLE),
-                        style::text_font(TITLE_FONT_PX),
-                        TextColor(theme::TITLE),
-                    ));
+                    window::spawn_title_bar(
+                        panel,
+                        (
+                            Text::new(PANEL_TITLE),
+                            style::text_font(TITLE_FONT_PX),
+                            TextColor(theme::TITLE),
+                        ),
+                    );
                     panel
                         .spawn(Node {
                             flex_direction: FlexDirection::Row,
                             column_gap: Val::Px(COLUMN_GAP_PX),
+                            padding: UiRect::all(Val::Px(COLUMNS_PAD_PX)),
                             ..default()
                         })
                         .with_children(spawn_columns);
@@ -92,9 +91,13 @@ fn spawn_columns(row: &mut ChildSpawnerCommands) {
         })
         .with_children(|column| {
             column.spawn((
-                Text::new(group.header),
+                Text::new(group.header.to_uppercase()),
                 style::text_font(HEADER_FONT_PX),
                 TextColor(theme::MUTED),
+                Node {
+                    margin: UiRect::bottom(Val::Px(HEADER_BOTTOM_PX)),
+                    ..default()
+                },
             ));
             for (index, label) in entries {
                 column
@@ -105,6 +108,7 @@ fn spawn_columns(row: &mut ChildSpawnerCommands) {
                         BackgroundColor(Color::NONE),
                         Node {
                             padding: UiRect::axes(Val::Px(ENTRY_PAD_X_PX), Val::Px(ENTRY_PAD_Y_PX)),
+                            border_radius: BorderRadius::all(Val::Px(ENTRY_RADIUS_PX)),
                             ..default()
                         },
                     ))
@@ -219,5 +223,22 @@ pub fn command_menu_click_system(
     }
     for entry in pressed {
         out.write(MenuRowActivated { slot: entry.index });
+    }
+}
+
+/// The close button of the panel closes the menu.
+pub fn command_menu_close_system(
+    mut requests: MessageReader<HudWindowCloseRequested>,
+    panels: Query<(), With<CommandMenuPanel>>,
+    mut mode: ResMut<InputMode>,
+) {
+    if !requests
+        .read()
+        .any(|request| panels.contains(request.window))
+    {
+        return;
+    }
+    if grouped_root_cursor(&mode).is_some() {
+        *mode = InputMode::World;
     }
 }

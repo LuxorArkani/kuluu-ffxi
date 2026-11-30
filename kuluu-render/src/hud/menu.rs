@@ -836,7 +836,22 @@ pub const MENU_PANE_WIDTH: f32 = 220.0;
 /// pushing the pane past the window bottom.
 pub const GRAPHICS_PANE_WIDTH: f32 = 320.0;
 
+/// The settings window: wide enough for the longest label and value on one line.
+pub const SETTINGS_WINDOW_WIDTH: f32 = 450.0;
+
+/// Width of the label column of a settings row, in characters.
+const SETTINGS_LABEL_CHARS: usize = 24;
+const RETAIL_SETTINGS_LABEL_CHARS: usize = 16;
+
 fn pane_width_for(kind: MenuKind) -> f32 {
+    if root_grouped()
+        && matches!(
+            kind,
+            MenuKind::Config | MenuKind::Graphics | MenuKind::GraphicsDlss
+        )
+    {
+        return SETTINGS_WINDOW_WIDTH;
+    }
     match kind {
         MenuKind::Config | MenuKind::Graphics | MenuKind::GraphicsDlss => GRAPHICS_PANE_WIDTH,
         _ => MENU_PANE_WIDTH,
@@ -885,51 +900,142 @@ pub fn spawn_main_menu(mut commands: Commands) {
         .with_children(spawn_pane_column);
 }
 
+/// The scrollbar of the list window: the track, and the thumb that shows the visible rows.
+#[derive(Component)]
+pub struct MainMenuScrollTrack;
+
+#[derive(Component)]
+pub struct MainMenuScrollThumb;
+
+const SCROLL_TRACK_WIDTH_PX: f32 = 6.0;
+const SCROLL_TRACK_GAP_PX: f32 = 8.0;
+const SCROLL_RADIUS_PX: f32 = 3.0;
+const ROW_RADIUS_PX: f32 = 3.0;
+
+fn menu_row(slot: usize) -> impl Bundle {
+    (
+        MainMenuRow { slot },
+        Button,
+        Hovered::default(),
+        Text::new(""),
+        text_nowrap(),
+        style::text_font(14.0),
+        TextColor(theme::TEXT),
+        BackgroundColor(Color::NONE),
+    )
+}
+
+fn menu_title_text() -> impl Bundle {
+    (
+        MainMenuTitle,
+        Text::new(""),
+        text_nowrap(),
+        style::text_font(14.0),
+        TextColor(theme::TITLE),
+    )
+}
+
+/// The list pane as a window: a title bar, the rows beside a scrollbar, and the notice line.
+fn spawn_list_window(parent: &mut ChildSpawnerCommands) {
+    let (mut node, bg, border) = crate::hud::window::window_frame();
+    node.width = Val::Px(MENU_PANE_WIDTH);
+    parent
+        .spawn((
+            MainMenuPane,
+            crate::hud::window::HudWindow::default(),
+            node,
+            bg,
+            border,
+        ))
+        .with_children(|c| {
+            crate::hud::window::spawn_title_bar(c, menu_title_text());
+            c.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                column_gap: Val::Px(SCROLL_TRACK_GAP_PX),
+                ..default()
+            })
+            .with_children(|body| {
+                body.spawn(Node {
+                    flex_direction: FlexDirection::Column,
+                    flex_grow: 1.0,
+                    row_gap: Val::Px(1.0),
+                    overflow: Overflow::clip(),
+                    ..default()
+                })
+                .with_children(|rows| {
+                    for slot in 0..MAX_ENTRY_COUNT {
+                        rows.spawn((
+                            menu_row(slot),
+                            Node {
+                                border_radius: BorderRadius::all(Val::Px(ROW_RADIUS_PX)),
+                                ..default()
+                            },
+                        ));
+                    }
+                });
+                body.spawn((
+                    MainMenuScrollTrack,
+                    BackgroundColor(theme::CELL_BG),
+                    Node {
+                        width: Val::Px(SCROLL_TRACK_WIDTH_PX),
+                        flex_shrink: 0.0,
+                        display: Display::None,
+                        border_radius: BorderRadius::all(Val::Px(SCROLL_RADIUS_PX)),
+                        ..default()
+                    },
+                ))
+                .with_children(|track| {
+                    track.spawn((
+                        MainMenuScrollThumb,
+                        BackgroundColor(theme::FRAME_EDGE),
+                        Node {
+                            position_type: PositionType::Absolute,
+                            width: Val::Percent(100.0),
+                            border_radius: BorderRadius::all(Val::Px(SCROLL_RADIUS_PX)),
+                            ..default()
+                        },
+                    ));
+                });
+            });
+            c.spawn((
+                MainMenuNotice,
+                Text::new(""),
+                style::text_font(NOTICE_FONT_PX),
+                TextColor(theme::WARN),
+                Node {
+                    display: Display::None,
+                    ..default()
+                },
+            ));
+        });
+}
+
 fn spawn_pane_column(parent: &mut ChildSpawnerCommands) {
+    if root_grouped() {
+        spawn_list_window(parent);
+        return;
+    }
     let (mut node, bg, border) = style::window_frame();
     node.width = Val::Px(MENU_PANE_WIDTH);
-    let windowed = root_grouped();
-    let mut pane = parent.spawn((MainMenuPane, node, bg, border));
-    if windowed {
-        pane.insert(crate::hud::window::HudWindow::default());
-    }
-    pane.with_children(|c| {
-        let title = (
-            MainMenuTitle,
-            Text::new(""),
-            text_nowrap(),
-            style::text_font(14.0),
-            TextColor(theme::TITLE),
-        );
-        if windowed {
-            crate::hud::window::spawn_title_bar(c, title);
-        } else {
-            c.spawn(title);
-        }
+    parent
+        .spawn((MainMenuPane, node, bg, border))
+        .with_children(|c| {
+            c.spawn(menu_title_text());
 
-        for slot in 0..MAX_ENTRY_COUNT {
+            for slot in 0..MAX_ENTRY_COUNT {
+                c.spawn(menu_row(slot));
+            }
             c.spawn((
-                MainMenuRow { slot },
-                Button,
-                Hovered::default(),
+                MainMenuNotice,
                 Text::new(""),
-                text_nowrap(),
-                style::text_font(14.0),
-                TextColor(theme::TEXT),
-                BackgroundColor(Color::NONE),
+                style::text_font(NOTICE_FONT_PX),
+                TextColor(theme::WARN),
+                Node {
+                    display: Display::None,
+                    ..default()
+                },
             ));
-        }
-        c.spawn((
-            MainMenuNotice,
-            Text::new(""),
-            style::text_font(NOTICE_FONT_PX),
-            TextColor(theme::WARN),
-            Node {
-                display: Display::None,
-                ..default()
-            },
-        ));
-    });
+        });
 }
 
 /// The close button of the list window steps back one menu level, as the cancel key does.
@@ -1455,6 +1561,16 @@ pub fn update_main_menu(
             Without<MainMenuTitle>,
         ),
     >,
+    mut scroll_q: Query<
+        (&mut Node, Has<MainMenuScrollThumb>),
+        (
+            Or<(With<MainMenuScrollTrack>, With<MainMenuScrollThumb>)>,
+            Without<MainMenu>,
+            Without<MainMenuPane>,
+            Without<MainMenuRow>,
+            Without<MainMenuNotice>,
+        ),
+    >,
 ) {
     let Ok(mut node) = menu_q.single_mut() else {
         return;
@@ -1528,6 +1644,28 @@ pub fn update_main_menu(
     let (total, viewport_start) =
         resolve_viewport(view.kind, view.cursor, &dynamic, settings.dlss_supported);
     let window = visible_window(view.kind, total);
+    for (mut scroll_node, is_thumb) in scroll_q.iter_mut() {
+        let scrolls = total > window && total > 0;
+        if !is_thumb {
+            let want = if scrolls {
+                Display::Flex
+            } else {
+                Display::None
+            };
+            if scroll_node.display != want {
+                scroll_node.display = want;
+            }
+        } else if scrolls {
+            let top = Val::Percent(viewport_start as f32 / total as f32 * 100.0);
+            let height = Val::Percent(window as f32 / total as f32 * 100.0);
+            if scroll_node.top != top {
+                scroll_node.top = top;
+            }
+            if scroll_node.height != height {
+                scroll_node.height = height;
+            }
+        }
+    }
     let clock_debug_hold = vana_clock
         .as_ref()
         .is_some_and(|clock| clock.debug_hold_active());
@@ -1569,7 +1707,18 @@ pub fn update_main_menu(
         );
 
         let is_cursor = view.cursor == list_idx;
-        let (want, want_color, want_bg) = if is_cursor {
+        let is_header = matches!(
+            view.kind,
+            MenuKind::Config | MenuKind::Graphics | MenuKind::GraphicsDlss
+        ) && matches!(
+            settings_row_at(view.kind, list_idx, settings.dlss_supported),
+            Some(MenuRow::Header(_))
+        );
+        let (want, want_color, want_bg) = if root_grouped() && is_header {
+            (body.to_uppercase(), theme::MUTED, Color::NONE)
+        } else if root_grouped() && is_cursor {
+            (format!("  {body}"), theme::CURSOR, theme::CURSOR_BG)
+        } else if is_cursor {
             (format!("> {body}"), theme::CURSOR, Color::NONE)
         } else if view.kind == MenuKind::Status
             && !crate::hud::status_panel::status_entry_built(list_idx)
@@ -1602,6 +1751,76 @@ fn root_aware_title(view: &PaneView) -> String {
     }
 }
 
+static LIST_SCROLL: std::sync::Mutex<Option<(MenuKind, usize)>> = std::sync::Mutex::new(None);
+
+/// Rows that one wheel notch moves the list window.
+const WHEEL_SCROLL_ROWS: f32 = 3.0;
+
+fn stored_scroll_start(kind: MenuKind) -> usize {
+    LIST_SCROLL
+        .lock()
+        .ok()
+        .and_then(|held| held.filter(|(k, _)| *k == kind).map(|(_, start)| start))
+        .unwrap_or(0)
+}
+
+fn store_scroll_start(kind: MenuKind, start: usize) {
+    if let Ok(mut held) = LIST_SCROLL.lock() {
+        *held = Some((kind, start));
+    }
+}
+
+/// The first visible row of the list window. It stays where it is while the cursor is in view,
+/// and moves only as far as it must to bring the cursor back. A process value for the same reason
+/// as `ROOT_GROUPED`: the three callers of `resolve_viewport` must get the same answer.
+fn held_scroll_start(kind: MenuKind, cursor: usize, total: usize) -> usize {
+    let max_start = total.saturating_sub(DYNAMIC_VISIBLE_ROWS);
+    let lowest = (cursor + 1).saturating_sub(DYNAMIC_VISIBLE_ROWS);
+    let start = stored_scroll_start(kind)
+        .clamp(lowest, cursor)
+        .min(max_start);
+    store_scroll_start(kind, start);
+    start
+}
+
+/// The mouse wheel moves the list window. The cursor follows only when it would leave the view.
+pub fn menu_wheel_scroll_system(
+    mut wheel: MessageReader<bevy::input::mouse::MouseWheel>,
+    mut mode: ResMut<InputMode>,
+    settings: Res<GraphicsSettings>,
+    dynamic: Res<DynamicMenu>,
+) {
+    let notches: f32 = wheel.read().map(|event| event.y).sum();
+    if notches == 0.0 || !root_grouped() {
+        return;
+    }
+    let InputMode::Menu(stack) = &*mode else {
+        return;
+    };
+    let Some((kind, cursor)) = stack.current().map(|level| (level.kind, level.cursor)) else {
+        return;
+    };
+    if kind == MenuKind::Root || renders_bespoke_screen(kind) {
+        return;
+    }
+    let total = entry_count(kind, &dynamic, settings.dlss_supported);
+    if total <= DYNAMIC_VISIBLE_ROWS {
+        return;
+    }
+    let max_start = total - DYNAMIC_VISIBLE_ROWS;
+    let rows = (-notches * WHEEL_SCROLL_ROWS).round() as i64;
+    let start = (stored_scroll_start(kind) as i64 + rows).clamp(0, max_start as i64) as usize;
+    store_scroll_start(kind, start);
+    let in_view = cursor.clamp(start, start + DYNAMIC_VISIBLE_ROWS - 1);
+    if in_view != cursor {
+        if let InputMode::Menu(stack) = &mut *mode {
+            if let Some(level) = stack.current_mut() {
+                level.cursor = in_view;
+            }
+        }
+    }
+}
+
 fn visible_window(kind: MenuKind, total: usize) -> usize {
     if kind == MenuKind::Root {
         total
@@ -1624,6 +1843,9 @@ fn resolve_viewport(
     let total = entry_count(kind, dynamic, dlss_supported);
     if total <= DYNAMIC_VISIBLE_ROWS {
         return (total, 0);
+    }
+    if root_grouped() {
+        return (total, held_scroll_start(kind, cursor, total));
     }
     // A list taller than the viewport (e.g. the 27-row Graphics menu) scrolls a
     // fixed window that keeps the cursor centered, so its bottom rows stay
@@ -1708,11 +1930,18 @@ fn format_row_body(
     match kind {
         MenuKind::Config | MenuKind::Graphics | MenuKind::GraphicsDlss => {
             match settings_field_at(kind, slot, settings.dlss_supported) {
-                Some(field) => format!(
-                    "{:<16}[{}]",
-                    format!("{}:", field.label()),
-                    settings.value_label(field)
-                ),
+                Some(field) => {
+                    let width = if root_grouped() {
+                        SETTINGS_LABEL_CHARS
+                    } else {
+                        RETAIL_SETTINGS_LABEL_CHARS
+                    };
+                    format!(
+                        "{:<width$}[{}]",
+                        format!("{}:", field.label()),
+                        settings.value_label(field)
+                    )
+                }
                 None => label.to_string(),
             }
         }

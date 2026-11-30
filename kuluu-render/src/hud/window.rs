@@ -18,7 +18,12 @@ use crate::mouse::{HudDragCapture, MousePointer};
 /// Windows stack above the grouped command panel.
 const WINDOW_BASE_Z: i32 = 30;
 const TITLE_BAR_GAP_PX: f32 = 12.0;
-const TITLE_BAR_BOTTOM_PX: f32 = 4.0;
+const TITLE_BAR_BOTTOM_PX: f32 = 6.0;
+const TITLE_BAR_PAD_Y_PX: f32 = 5.0;
+const TITLE_BAR_BG: Color = Color::srgba(0.11, 0.16, 0.32, 0.96);
+const FRAME_PAD_X_PX: f32 = 12.0;
+const FRAME_PAD_Y_PX: f32 = 10.0;
+const FRAME_RADIUS_PX: f32 = 6.0;
 const CLOSE_PAD_X_PX: f32 = 6.0;
 const CLOSE_FONT_PX: f32 = 14.0;
 const CLOSE_LABEL: &str = "x";
@@ -79,17 +84,36 @@ pub fn centring_container() -> (Node, Pickable) {
     )
 }
 
-/// A title bar: the caller's title on the left, the close button on the right.
+/// The outer chrome of a window: the HUD frame colors, with round corners.
+pub fn window_frame() -> (Node, BackgroundColor, BorderColor) {
+    let (mut node, bg, border) = style::window_frame();
+    node.padding = UiRect::axes(Val::Px(FRAME_PAD_X_PX), Val::Px(FRAME_PAD_Y_PX));
+    node.border_radius = BorderRadius::all(Val::Px(FRAME_RADIUS_PX));
+    (node, bg, border)
+}
+
+/// A title bar: the caller's title on the left, the close button on the right. It covers the top
+/// of a `window_frame` from edge to edge.
 pub fn spawn_title_bar(parent: &mut ChildSpawnerCommands, title: impl Bundle) {
     parent
         .spawn((
             HudWindowTitleBar,
+            BackgroundColor(TITLE_BAR_BG),
+            BorderColor::all(theme::FRAME_EDGE),
             Node {
                 flex_direction: FlexDirection::Row,
                 justify_content: JustifyContent::SpaceBetween,
                 align_items: AlignItems::Center,
                 column_gap: Val::Px(TITLE_BAR_GAP_PX),
-                margin: UiRect::bottom(Val::Px(TITLE_BAR_BOTTOM_PX)),
+                margin: UiRect {
+                    left: Val::Px(-FRAME_PAD_X_PX),
+                    right: Val::Px(-FRAME_PAD_X_PX),
+                    top: Val::Px(-FRAME_PAD_Y_PX),
+                    bottom: Val::Px(TITLE_BAR_BOTTOM_PX),
+                },
+                padding: UiRect::axes(Val::Px(FRAME_PAD_X_PX), Val::Px(TITLE_BAR_PAD_Y_PX)),
+                border: UiRect::bottom(Val::Px(1.0)),
+                border_radius: BorderRadius::top(Val::Px(FRAME_RADIUS_PX)),
                 ..default()
             },
         ))
