@@ -34,6 +34,13 @@ pub struct PickingPlugin;
 #[derive(Resource, Debug, Clone, Copy)]
 pub struct WorldPickingEnabled(pub bool);
 
+/// A secondary click selected this entity under `MouseScheme::Direct`; the host starts the action
+/// that its kind implies.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DefaultActionRequest {
+    pub target_id: u32,
+}
+
 impl Default for WorldPickingEnabled {
     fn default() -> Self {
         Self(true)
@@ -60,6 +67,8 @@ impl Plugin for PickingPlugin {
             .init_resource::<CameraMode>()
             .init_resource::<PickBridgePointer>()
             .init_resource::<WorldPickingEnabled>()
+            .init_resource::<crate::mouse::MouseScheme>()
+            .add_message::<DefaultActionRequest>()
             .add_systems(
                 PreUpdate,
                 pick_nameplates.in_set(bevy::picking::PickingSystems::Backend),
@@ -425,6 +434,8 @@ pub fn click_to_target_system(
     fishing_spot: Res<crate::fishing_spot::FishingSpot>,
     hover_map: Res<HoverMap>,
     bridge: Res<PickBridgePointer>,
+    scheme: Res<crate::mouse::MouseScheme>,
+    mut default_actions: MessageWriter<DefaultActionRequest>,
     mut target: ResMut<Target>,
     mut input_mode: ResMut<InputMode>,
 ) {
@@ -447,15 +458,26 @@ pub fn click_to_target_system(
     // the winner's world hit if present, else the background passthrough.
     let mut world_hit: Option<u32> = None;
     let mut background_hit = false;
+    let mut secondary_hit: Option<u32> = None;
+    let direct = *scheme == crate::mouse::MouseScheme::Direct;
     for ev in clicks.read() {
-        if ev.button != PointerButton::Primary {
-            continue;
-        }
         if !matches!(*input_mode, InputMode::World) {
             continue;
         }
+        if ev.button == PointerButton::Secondary {
+            if direct && !pointer.right_dragged && !pointer.right_drag_ended {
+                let hit = resolve_hit_entity_id(ev.entity, &q_world, &q_parent, &q_nameplate);
+                if hit.is_some_and(|id| id != 0 && winner == Some(id)) {
+                    secondary_hit = hit;
+                }
+            }
+            continue;
+        }
+        if ev.button != PointerButton::Primary {
+            continue;
+        }
 
-        if pointer.left_dragged {
+        if pointer.left_dragged || (direct && pointer.left_drag_ended) {
             continue;
         }
         match resolve_hit_entity_id(ev.entity, &q_world, &q_parent, &q_nameplate) {
@@ -463,6 +485,23 @@ pub fn click_to_target_system(
             Some(_) => {}
             None => background_hit = true,
         }
+    }
+    if let Some(id) = secondary_hit {
+        let targetable = scene
+            .snapshot
+            .entities
+            .iter()
+            .any(|e| e.id == id && e.is_targetable());
+        let engaged = matches!(
+            scene.snapshot.current_goal,
+            Some(kuluu_snapshot::ReactorGoal::Engaged { .. })
+        );
+        let locked = crate::lock_on::suppresses_retarget(engaged, &lock_on);
+        if targetable && (!locked || target.id == Some(id)) {
+            target.id = Some(id);
+            default_actions.write(DefaultActionRequest { target_id: id });
+        }
+        return;
     }
     let hit_id = match (world_hit, background_hit) {
         (Some(id), _) => Some(id),

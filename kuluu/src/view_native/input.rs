@@ -33,6 +33,7 @@ pub struct MoveEnvParams<'w, 's> {
     pub hud_panels: Res<'w, kuluu_render::hud::HudPanels>,
     pub minimap_hover: Res<'w, kuluu_render::minimap::input::MinimapHoverGate>,
     pub pointer: Res<'w, kuluu_render::MousePointer>,
+    pub mouse_scheme: Res<'w, kuluu_render::MouseScheme>,
     pub pad: Res<'w, super::gamepad_input::PadStickIntent>,
     // Focus-less GUI driving (kuluu-0pof): remote movement injection.
     pub(crate) debug_ctrl: Option<Res<'w, super::DebugControlHandle>>,
@@ -1324,8 +1325,11 @@ pub fn dispatch_movement_system(
     let turn_right = bindings.pressed(Action::TurnRight, keys);
     let pad_steer_x = pad_move.x;
 
+    let mouse_run = *env.mouse_scheme == kuluu_render::MouseScheme::Direct
+        && env.pointer.left
+        && env.pointer.right;
     let mut resolved = resolve_move_inputs(
-        bindings.pressed(Action::MoveForward, keys),
+        bindings.pressed(Action::MoveForward, keys) || mouse_run,
         bindings.pressed(Action::MoveBackward, keys),
         turn_left,
         turn_right,

@@ -21,6 +21,7 @@ pub mod launcher_backdrop;
 pub mod launcher_ui;
 pub mod locked_camera;
 pub mod model_viewer;
+pub mod mouse_actions;
 pub mod nameplate_occlude;
 pub mod navmesh_overlay;
 pub mod perf_hud;
@@ -609,6 +610,11 @@ pub fn run(args: NativeRunArgs) -> Result<()> {
     // World-click targeting must not run during the launcher / character-select
     // phases: a UI-button click there resolves to an empty world hit and would
     // open the no-target action menu, which then leaks into the game on zone-in.
+    app.insert_resource(kuluu_render::MouseScheme::Direct);
+    app.add_systems(
+        Update,
+        mouse_actions::default_action_system.run_if(in_state(AppPhase::InGame)),
+    );
     app.insert_resource(kuluu_render::WorldPickingEnabled(false));
     app.add_systems(
         OnEnter(AppPhase::InGame),

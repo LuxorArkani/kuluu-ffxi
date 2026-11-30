@@ -1049,7 +1049,7 @@ fn apply_chat_action(
     }
 }
 
-fn push_system_chat_line(scene_state: &mut SceneState, text: String) {
+pub(in crate::view_native) fn push_system_chat_line(scene_state: &mut SceneState, text: String) {
     scene_state.push_local_toast(system_chat_line(text));
 }
 

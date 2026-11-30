@@ -141,6 +141,52 @@ pub struct MousePointer {
     pub left_track: DragTrack,
 
     pub right_track: DragTrack,
+
+    /// The left button came up on this frame after a drag. A release clears `left_dragged` before
+    /// the click systems run, so they read this to tell a drag from a click.
+    pub left_drag_ended: bool,
+
+    pub right_drag_ended: bool,
+}
+
+/// The law that turns a held mouse button into camera motion.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum MouseScheme {
+    /// The camera turns at a rate set by the cursor offset from the press anchor.
+    #[default]
+    Retail,
+    /// The camera follows the mouse motion directly. The two buttons together run forward, and a
+    /// secondary click on an entity starts its default action.
+    Direct,
+}
+
+/// A common desktop mouse-look rate: about a quarter of a degree for each pixel of motion.
+const DEFAULT_LOOK_RADIANS_PER_PIXEL: f32 = 0.004;
+
+/// The tuning of [`MouseScheme::Direct`].
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+pub struct MouseLook {
+    pub radians_per_pixel: f32,
+    pub invert_pitch: bool,
+}
+
+impl Default for MouseLook {
+    fn default() -> Self {
+        Self {
+            radians_per_pixel: DEFAULT_LOOK_RADIANS_PER_PIXEL,
+            invert_pitch: false,
+        }
+    }
+}
+
+/// Yaw and pitch change for one frame of mouse motion under [`MouseScheme::Direct`]. Motion to the
+/// right turns the view to the right, and motion down raises the eye unless the pitch is inverted.
+pub fn direct_look_delta(motion: Vec2, look: MouseLook) -> Vec2 {
+    let pitch_sign = if look.invert_pitch { -1.0 } else { 1.0 };
+    Vec2::new(
+        -motion.x * look.radians_per_pixel,
+        motion.y * look.radians_per_pixel * pitch_sign,
+    )
 }
 
 /// Retail (`FFXiMain.dll retail-2026-09`) enters aim-drag through one of two arms, both measured per
@@ -194,6 +240,8 @@ pub struct MousePlugin;
 impl Plugin for MousePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MousePointer>()
+            .init_resource::<MouseScheme>()
+            .init_resource::<MouseLook>()
             .init_resource::<CursorLockRequest>()
             .init_resource::<CameraMode>()
             .init_resource::<ChaseCamera>()
@@ -266,10 +314,13 @@ pub fn collect_mouse_system(
     mut wheel: MessageReader<MouseWheel>,
     mut cursor: MessageReader<CursorMoved>,
     windows: Query<(&Window, &CursorOptions), With<PrimaryWindow>>,
+    scheme: Option<Res<MouseScheme>>,
     mut state: ResMut<MousePointer>,
 ) {
     state.delta = Vec2::ZERO;
     state.wheel = 0.0;
+    state.left_drag_ended = false;
+    state.right_drag_ended = false;
 
     for ev in motion.read() {
         tracing::trace!(target: "input_trace", delta = ?ev.delta, "Raw mouse motion");
@@ -319,6 +370,8 @@ pub fn collect_mouse_system(
                     // frame on long frames; that movement predates the hold
                     // and must not count as travel for this one.
                     state.delta = Vec2::ZERO;
+                } else {
+                    state.left_drag_ended = state.left_dragged;
                 }
                 state.left = pressed;
             }
@@ -330,6 +383,8 @@ pub fn collect_mouse_system(
                         ..default()
                     };
                     state.delta = Vec2::ZERO;
+                } else {
+                    state.right_drag_ended = state.right_dragged;
                 }
                 state.right = pressed;
             }
@@ -361,6 +416,11 @@ pub fn collect_mouse_system(
         frame_motion,
         delta_secs,
     );
+    // The two buttons together are the run chord, not two clicks.
+    if scheme.is_some_and(|s| *s == MouseScheme::Direct) && pointer.left && pointer.right {
+        pointer.left_dragged = true;
+        pointer.right_dragged = true;
+    }
 
     if !matches!(*mode, InputMode::World) {
         state.delta = Vec2::ZERO;
@@ -376,6 +436,8 @@ pub fn mouse_camera_system(
     move_intent: Option<Res<crate::combat_stance::SelfMoveIntent>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     time: Res<Time>,
+    scheme: Res<MouseScheme>,
+    look: Res<MouseLook>,
     mut chase: ResMut<ChaseCamera>,
 
     mut prev_drag: Local<bool>,
@@ -395,7 +457,17 @@ pub fn mouse_camera_system(
         None
     };
     let drag_active = drag.is_some();
-    if matches!(*input_mode, InputMode::World) {
+    if matches!(*input_mode, InputMode::World) && *scheme == MouseScheme::Direct {
+        if drag_active {
+            let turn = direct_look_delta(pointer.delta, *look);
+            let (lo, hi) = match mode {
+                CameraMode::Chase => (ChaseCamera::PITCH_MIN, ChaseCamera::PITCH_MAX),
+                CameraMode::FirstPerson => (ChaseCamera::FP_PITCH_MIN, ChaseCamera::FP_PITCH_MAX),
+            };
+            chase.yaw += turn.x;
+            chase.pitch = (chase.pitch + turn.y).clamp(lo, hi);
+        }
+    } else if matches!(*input_mode, InputMode::World) {
         if let (Some((Some(anchor), saturation)), Some(cursor), Ok(window)) =
             (drag, pointer.cursor_pos, windows.single())
         {
