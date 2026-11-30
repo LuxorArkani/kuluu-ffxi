@@ -147,6 +147,12 @@ fn parse_graphics_settings(bytes: &[u8]) -> Result<GraphicsSettings> {
     if let Some(x) = take(&v, "camera_spring") {
         s.camera_spring = x;
     }
+    if let Some(x) = take::<f32>(&v, "mouse_sensitivity").filter(|x| x.is_finite() && *x > 0.0) {
+        s.mouse_sensitivity = x;
+    }
+    if let Some(x) = take(&v, "mouse_invert_y") {
+        s.mouse_invert_y = x;
+    }
     if let Some(x) = take::<DynamicLights>(&v, "dynamic_lights") {
         s.dynamic_lights = x;
     }

@@ -453,6 +453,8 @@ pub enum GraphicsField {
     Fov,
     UiScale,
     CameraSpring,
+    MouseSensitivity,
+    MouseInvertY,
     ChatLayout,
     DebugChat,
     Fullscreen,
@@ -516,6 +518,8 @@ impl GraphicsField {
             GraphicsField::Fov => "FOV",
             GraphicsField::UiScale => "UI Scale",
             GraphicsField::CameraSpring => "Camera Spring",
+            GraphicsField::MouseSensitivity => "Mouse Sensitivity",
+            GraphicsField::MouseInvertY => "Invert Mouse Y",
             GraphicsField::ChatLayout => "Chat Layout",
             GraphicsField::DebugChat => "Debug Chat",
             GraphicsField::Fullscreen => "Fullscreen",
@@ -609,6 +613,13 @@ fn default_nr_structure() -> f32 {
 }
 fn default_camera_leash_yalms() -> f32 {
     DEFAULT_CAMERA_LEASH_YALMS
+}
+/// The mouse-look rate as a factor of `mouse::MouseLook`'s default rate.
+pub const DEFAULT_MOUSE_SENSITIVITY: f32 = 1.0;
+const MOUSE_SENSITIVITY_SLOTS: &[f32] = &[0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
+
+fn default_mouse_sensitivity() -> f32 {
+    DEFAULT_MOUSE_SENSITIVITY
 }
 fn default_camera_spring() -> bool {
     true
@@ -732,6 +743,12 @@ pub struct GraphicsSettings {
     /// leaves. 0 turns the leash off.
     #[serde(default = "default_camera_leash_yalms")]
     pub camera_leash_yalms: f32,
+    /// Mouse-look rate under `mouse::MouseScheme::Direct`, as a factor of the default rate.
+    #[serde(default = "default_mouse_sensitivity")]
+    pub mouse_sensitivity: f32,
+    /// Mouse motion down lowers the eye in place of raising it.
+    #[serde(default)]
+    pub mouse_invert_y: bool,
     #[serde(default)]
     pub chat_layout: ChatLayout,
     #[serde(default)]
@@ -1017,6 +1034,8 @@ impl GraphicsSettings {
                 ui_scale: 1.0,
                 camera_spring: true,
                 camera_leash_yalms: DEFAULT_CAMERA_LEASH_YALMS,
+                mouse_sensitivity: DEFAULT_MOUSE_SENSITIVITY,
+                mouse_invert_y: false,
                 chat_layout: ChatLayout::default(),
                 debug_chat: false,
                 dynamic_lights: DynamicLights::Off,
@@ -1065,6 +1084,8 @@ impl GraphicsSettings {
                 ui_scale: 1.0,
                 camera_spring: true,
                 camera_leash_yalms: DEFAULT_CAMERA_LEASH_YALMS,
+                mouse_sensitivity: DEFAULT_MOUSE_SENSITIVITY,
+                mouse_invert_y: false,
                 chat_layout: ChatLayout::default(),
                 debug_chat: false,
                 dynamic_lights: DynamicLights::Vanilla,
@@ -1113,6 +1134,8 @@ impl GraphicsSettings {
                 ui_scale: 1.0,
                 camera_spring: true,
                 camera_leash_yalms: DEFAULT_CAMERA_LEASH_YALMS,
+                mouse_sensitivity: DEFAULT_MOUSE_SENSITIVITY,
+                mouse_invert_y: false,
                 chat_layout: ChatLayout::default(),
                 debug_chat: false,
                 dynamic_lights: DynamicLights::Vanilla,
@@ -1161,6 +1184,8 @@ impl GraphicsSettings {
                 ui_scale: 1.0,
                 camera_spring: true,
                 camera_leash_yalms: DEFAULT_CAMERA_LEASH_YALMS,
+                mouse_sensitivity: DEFAULT_MOUSE_SENSITIVITY,
+                mouse_invert_y: false,
                 chat_layout: ChatLayout::default(),
                 debug_chat: false,
                 dynamic_lights: DynamicLights::Vanilla,
@@ -1213,6 +1238,8 @@ impl GraphicsSettings {
                 ui_scale: 1.0,
                 camera_spring: true,
                 camera_leash_yalms: DEFAULT_CAMERA_LEASH_YALMS,
+                mouse_sensitivity: DEFAULT_MOUSE_SENSITIVITY,
+                mouse_invert_y: false,
                 chat_layout: ChatLayout::default(),
                 debug_chat: false,
                 dynamic_lights: DynamicLights::Enhanced,
@@ -1262,6 +1289,8 @@ impl GraphicsSettings {
                 ui_scale: 1.0,
                 camera_spring: true,
                 camera_leash_yalms: DEFAULT_CAMERA_LEASH_YALMS,
+                mouse_sensitivity: DEFAULT_MOUSE_SENSITIVITY,
+                mouse_invert_y: false,
                 chat_layout: ChatLayout::default(),
                 debug_chat: false,
                 dynamic_lights: DynamicLights::Enhanced,
@@ -1362,6 +1391,8 @@ impl GraphicsSettings {
             }
             GraphicsField::UiScale => format!("{:.0}%", self.ui_scale * 100.0),
             GraphicsField::CameraSpring => self.toggle_label(field, self.camera_spring),
+            GraphicsField::MouseSensitivity => format!("{:.0}%", self.mouse_sensitivity * 100.0),
+            GraphicsField::MouseInvertY => self.toggle_label(field, self.mouse_invert_y),
             GraphicsField::ChatLayout => self.chat_layout.label(),
             GraphicsField::DebugChat => self.toggle_label(field, self.debug_chat),
 
@@ -1587,6 +1618,15 @@ impl GraphicsSettings {
             GraphicsField::CameraSpring => {
                 if delta != 0 {
                     self.camera_spring = !self.camera_spring;
+                }
+            }
+            GraphicsField::MouseSensitivity => {
+                self.mouse_sensitivity =
+                    cycle_slot_f32(self.mouse_sensitivity, MOUSE_SENSITIVITY_SLOTS, delta);
+            }
+            GraphicsField::MouseInvertY => {
+                if delta != 0 {
+                    self.mouse_invert_y = !self.mouse_invert_y;
                 }
             }
             GraphicsField::DebugChat => {
@@ -1984,6 +2024,10 @@ pub const CONFIG_SECTIONS: &[GraphicsSection] = &[
             GraphicsField::UiScale,
             GraphicsField::ChatLayout,
         ],
+    },
+    GraphicsSection {
+        header: "Mouse",
+        fields: &[GraphicsField::MouseSensitivity, GraphicsField::MouseInvertY],
     },
     GraphicsSection {
         header: ENHANCED_SECTION,
@@ -3055,6 +3099,8 @@ mod tests {
             ui_scale: 1.0,
             camera_spring: true,
             camera_leash_yalms: DEFAULT_CAMERA_LEASH_YALMS,
+            mouse_sensitivity: DEFAULT_MOUSE_SENSITIVITY,
+            mouse_invert_y: false,
             chat_layout: ChatLayout::default(),
             debug_chat: false,
             ..Default::default()

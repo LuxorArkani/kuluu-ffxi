@@ -183,6 +183,23 @@ impl Default for MouseLook {
     }
 }
 
+/// Carries the player's mouse settings into [`MouseLook`].
+fn sync_mouse_look_system(
+    settings: Option<Res<crate::graphics::GraphicsSettings>>,
+    mut look: ResMut<MouseLook>,
+) {
+    let Some(settings) = settings else {
+        return;
+    };
+    let wanted = MouseLook {
+        radians_per_pixel: DEFAULT_LOOK_RADIANS_PER_PIXEL * settings.mouse_sensitivity,
+        invert_pitch: settings.mouse_invert_y,
+    };
+    if *look != wanted {
+        *look = wanted;
+    }
+}
+
 /// Yaw and pitch change for one frame of mouse motion under [`MouseScheme::Direct`]. Motion to the
 /// right turns the view to the right, and motion down raises the eye unless the pitch is inverted.
 pub fn direct_look_delta(motion: Vec2, look: MouseLook) -> Vec2 {
@@ -253,6 +270,7 @@ impl Plugin for MousePlugin {
             .init_resource::<ViewFov>()
             .init_resource::<WheelZoom>()
             .add_systems(PreUpdate, collect_mouse_system)
+            .add_systems(Update, sync_mouse_look_system)
             // Retail's wheel never moves the focal itself. The message handler only adds frames
             // owed (RVA 0x25E210); a frame function drains one per frame (RVA 0x25E240 through thunk
             // RVA 0x25E0E0); and the camera update spends whatever is owed, keys first. In kuluu
