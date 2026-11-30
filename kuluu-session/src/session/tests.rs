@@ -4583,6 +4583,7 @@ pub(super) fn bootstrap_acceptance_contract() {
                 BootstrapReply::SelfLogin,
                 BootstrapReply::DelayedSelfLogin,
                 BootstrapReply::SelfPositionAfterBootstrap,
+                BootstrapReply::SelfLoginAfterRetry,
             ] {
                 bootstrap_scenario(scenario).await;
             }
@@ -4661,6 +4662,7 @@ enum BootstrapReply {
     SelfLogin,
     DelayedSelfLogin,
     SelfPositionAfterBootstrap,
+    SelfLoginAfterRetry,
 }
 
 /// Drives one bootstrap scenario against a fake map server. The bootstrap
@@ -4682,6 +4684,10 @@ enum BootstrapReply {
 /// server asks for a Snapshot once the seed is processed; that reply reports
 /// the session position, and its own Connected marks where the claim under
 /// test must already have been made.
+/// SelfLoginAfterRetry is a map server that has no pending session yet: like
+/// MapNetworking::recv_parse (vendor/server/src/map/map_networking.cpp) it
+/// drops the first logins without a reply, and answers the one that the
+/// client repeats.
 async fn bootstrap_scenario(scenario: BootstrapReply) {
     use ffxi_proto::map::s2c;
     use std::sync::{
@@ -4693,16 +4699,20 @@ async fn bootstrap_scenario(scenario: BootstrapReply) {
     const PLAYER: u32 = FIXTURE_PLAYER_PINNED;
     const SEED: [u8; 20] = FIXTURE_SEED;
     const POSITION: [f32; 3] = FIXTURE_POSITION;
-    const EXPECTED_BOOTSTRAPS: usize = BOOTSTRAP_DATAGRAMS;
     const CASE_TIMEOUT: Duration = FIXTURE_CASE_TIMEOUT;
     const DELAYED_LOGIN: Duration = Duration::from_millis(900);
-    const LAST_BOOTSTRAP_C2S: usize = EXPECTED_BOOTSTRAPS + 3;
+    const POST_BOOTSTRAP_C2S: usize = 3;
     const CONNECTED_BEFORE_SNAPSHOT: usize = 1;
 
     let packet = fixture_packet;
+    let answers_retry = matches!(scenario, BootstrapReply::SelfLoginAfterRetry);
+    let expected_bootstraps = BOOTSTRAP_DATAGRAMS + usize::from(answers_retry);
+    let last_bootstrap_c2s = expected_bootstraps + POST_BOOTSTRAP_C2S;
     let server_cooperates = matches!(
         scenario,
-        BootstrapReply::SelfLogin | BootstrapReply::DelayedSelfLogin
+        BootstrapReply::SelfLogin
+            | BootstrapReply::DelayedSelfLogin
+            | BootstrapReply::SelfLoginAfterRetry
     );
     let position_seeded = matches!(
         scenario,
@@ -4711,6 +4721,7 @@ async fn bootstrap_scenario(scenario: BootstrapReply) {
             | BootstrapReply::SelfLogin
             | BootstrapReply::DelayedSelfLogin
             | BootstrapReply::SelfPositionAfterBootstrap
+            | BootstrapReply::SelfLoginAfterRetry
     );
     let late_seed = matches!(scenario, BootstrapReply::SelfPositionAfterBootstrap);
     let self_body = login_fixture_body(PLAYER, POSITION);
@@ -4718,7 +4729,9 @@ async fn bootstrap_scenario(scenario: BootstrapReply) {
     let self_position = packet(s2c::CHAR_PC, &self_body);
     let late_position = self_position.clone();
     let initial = match scenario {
-        BootstrapReply::Silent | BootstrapReply::SelfPositionAfterBootstrap => None,
+        BootstrapReply::Silent
+        | BootstrapReply::SelfPositionAfterBootstrap
+        | BootstrapReply::SelfLoginAfterRetry => None,
         BootstrapReply::MalformedLogin => Some(packet(s2c::LOGIN, &[0; 4])),
         BootstrapReply::OtherLoginWithSelfPosition => {
             let mut wrong = self_body.clone();
@@ -4734,6 +4747,8 @@ async fn bootstrap_scenario(scenario: BootstrapReply) {
     let address = server.local_addr().unwrap();
     let outgoing = Arc::new(AtomicUsize::new(0));
     let observed = outgoing.clone();
+    let logins = Arc::new(AtomicUsize::new(0));
+    let observed_logins = logins.clone();
     let (commands, mut command_rx) = mpsc::channel(1);
     if !late_seed {
         commands.send(AgentCommand::Disconnect).await.unwrap();
@@ -4746,7 +4761,10 @@ async fn bootstrap_scenario(scenario: BootstrapReply) {
         loop {
             let (size, client) = server.recv_from(&mut bytes).await.unwrap();
             let count = observed.fetch_add(1, Ordering::SeqCst) + 1;
-            if count <= EXPECTED_BOOTSTRAPS {
+            if size == map_client::BOOTSTRAP_DATAGRAM_SIZE {
+                observed_logins.fetch_add(1, Ordering::SeqCst);
+            }
+            if count <= expected_bootstraps {
                 assert_eq!(size, map_client::BOOTSTRAP_DATAGRAM_SIZE);
                 let payload = &bytes[framing::FFXI_HEADER_SIZE
                     ..framing::FFXI_HEADER_SIZE + map_client::GP_CLI_LOGIN_SIZE];
@@ -4774,7 +4792,13 @@ async fn bootstrap_scenario(scenario: BootstrapReply) {
                         .await
                         .unwrap();
                 }
-            } else if late_seed && count == LAST_BOOTSTRAP_C2S {
+            } else if answers_retry && count == expected_bootstraps {
+                peer.as_ref()
+                    .unwrap()
+                    .send_encrypted(&login, 1, 0)
+                    .await
+                    .unwrap();
+            } else if late_seed && count == last_bootstrap_c2s {
                 peer.as_ref()
                     .unwrap()
                     .send_encrypted(&late_position, count as u16 + 1, 0)
@@ -4794,7 +4818,8 @@ async fn bootstrap_scenario(scenario: BootstrapReply) {
                 commands.send(AgentCommand::Snapshot).await.unwrap();
                 commands.send(AgentCommand::Disconnect).await.unwrap();
             } else if !matches!(scenario, BootstrapReply::Silent)
-                && !(late_seed && count > LAST_BOOTSTRAP_C2S)
+                && !(late_seed && count > last_bootstrap_c2s)
+                && !(answers_retry && count < expected_bootstraps)
             {
                 if server_cooperates {
                     peer.as_ref()
@@ -4877,10 +4902,22 @@ async fn bootstrap_scenario(scenario: BootstrapReply) {
     assert_eq!(saw_in_zone, position_seeded, "{scenario:?}");
     assert_eq!(saw_accepted, position_seeded, "{scenario:?}");
     assert_eq!(saw_seed, position_seeded, "{scenario:?}");
+    let logins = logins.load(Ordering::SeqCst);
     assert!(
-        outgoing.load(Ordering::SeqCst) > EXPECTED_BOOTSTRAPS,
-        "{scenario:?}: post-bootstrap packets must follow the two bootstraps"
+        outgoing.load(Ordering::SeqCst) > logins,
+        "{scenario:?}: post-bootstrap packets must follow the bootstraps"
     );
+    if matches!(scenario, BootstrapReply::Silent) {
+        assert!(
+            logins > BOOTSTRAP_DATAGRAMS,
+            "a silent map server must get repeated logins"
+        );
+    } else {
+        assert_eq!(
+            logins, expected_bootstraps,
+            "{scenario:?}: the login must not repeat after the server answers"
+        );
+    }
 }
 
 #[test]

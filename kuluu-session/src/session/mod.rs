@@ -484,6 +484,7 @@ async fn run_map_session(
         flood_deadline,
         false,
         None,
+        Some(bootstrap),
         &mut server_last_seq,
         &mut total_subs,
         &mut self_pos_seeded,
@@ -559,6 +560,7 @@ async fn run_map_session(
                 std::time::Instant::now() + FLOOD_DRAIN_CAP,
                 true,
                 Some(server_last_seq),
+                None,
                 &mut server_last_seq,
                 &mut total_subs,
                 &mut self_pos_seeded,
@@ -723,6 +725,19 @@ fn should_break_flood(break_on_idle: bool, self_pos_seeded: bool) -> bool {
     break_on_idle || self_pos_seeded
 }
 
+/// LSB makes the pending session when the lobby handoff reaches the map
+/// process (vendor/server/src/map/ipc_client.cpp IPCClient::handleMessage_CharZone)
+/// and drops an earlier c2s 0x00A without a reply
+/// (vendor/server/src/map/map_networking.cpp MapNetworking::recv_parse), so the
+/// login is repeated while the map server stays silent. The retail interval
+/// is not established.
+const LOGIN_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// LSB runs the zone-in again for each 0x00A that arrives before the first
+/// encrypted c2s (vendor/server/src/map/packets/c2s/0x00a_login.cpp
+/// GP_CLI_COMMAND_LOGIN::process), so a slow server must not find a queue of repeats.
+const LOGIN_RETRY_BACKOFF: u32 = 2;
+
 /// Drains and processes zone-in traffic until `deadline`, or earlier once the
 /// socket has been idle for one recv window: unconditionally when
 /// `break_on_idle`, otherwise only after the self position seed (CHAR_PC) has
@@ -743,6 +758,7 @@ async fn drain_zone_flood(
     deadline: std::time::Instant,
     break_on_idle: bool,
     ack_at_send: Option<u16>,
+    login_retry: Option<&BootstrapArgs<'_>>,
     server_last_seq: &mut u16,
     total_subs: &mut usize,
     self_pos_seeded: &mut bool,
@@ -776,11 +792,15 @@ async fn drain_zone_flood(
     flood_zone_messages: &mut Vec<(u16, Vec<u8>)>,
 ) -> bool {
     let mut self_login_received = false;
+    let mut server_heard = false;
+    let mut login_sent_at = std::time::Instant::now();
+    let mut login_retry_wait = LOGIN_RETRY_INTERVAL;
     while std::time::Instant::now() < deadline {
         match tokio::time::timeout(std::time::Duration::from_millis(500), map.recv_decrypted())
             .await
         {
             Ok(Ok(buf)) => {
+                server_heard = true;
                 let header = framing::Header::read(&buf[..framing::FFXI_HEADER_SIZE]);
                 *server_last_seq = header.id_and_size;
                 for sub in framing::walk_sub_packets(&buf[framing::FFXI_HEADER_SIZE..]).flatten() {
@@ -851,6 +871,18 @@ async fn drain_zone_flood(
             Err(_) => {
                 if should_break_flood(break_on_idle, *self_pos_seeded) {
                     break;
+                }
+                if let Some(login) = login_retry {
+                    if !server_heard && login_sent_at.elapsed() >= login_retry_wait {
+                        login_sent_at = std::time::Instant::now();
+                        login_retry_wait *= LOGIN_RETRY_BACKOFF;
+                        match map.send_bootstrap(login).await {
+                            Ok(()) => tracing::info!(
+                                "map server silent after c2s 0x00A LOGIN; login repeated"
+                            ),
+                            Err(e) => tracing::warn!(error = %e, "login repeat send failed"),
+                        }
+                    }
                 }
             }
         }
