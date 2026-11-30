@@ -138,6 +138,15 @@ impl Modifiers {
         super_: false,
     };
 
+    /// `matches`, except that a held Shift which the binding does not ask for is permitted.
+    pub fn matches_allowing_shift(&self, keys: &ButtonInput<KeyCode>) -> bool {
+        let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+        let alt = keys.pressed(KeyCode::AltLeft) || keys.pressed(KeyCode::AltRight);
+        let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+        let super_ = keys.pressed(KeyCode::SuperLeft) || keys.pressed(KeyCode::SuperRight);
+        self.ctrl == ctrl && self.alt == alt && (shift || !self.shift) && self.super_ == super_
+    }
+
     pub fn matches(&self, keys: &ButtonInput<KeyCode>) -> bool {
         let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
         let alt = keys.pressed(KeyCode::AltLeft) || keys.pressed(KeyCode::AltRight);
@@ -213,6 +222,15 @@ impl Bindings {
 
     pub fn is_empty(&self) -> bool {
         self.map.is_empty()
+    }
+
+    /// `pressed` for a movement key: a held Shift does not stop the match, so a sprint habit from
+    /// other games does not stop the character.
+    pub fn pressed_allowing_shift(&self, action: Action, keys: &ButtonInput<KeyCode>) -> bool {
+        match self.map.get(&action) {
+            Some(b) => keys.pressed(b.key) && b.mods.matches_allowing_shift(keys),
+            None => false,
+        }
     }
 
     pub fn pressed(&self, action: Action, keys: &ButtonInput<KeyCode>) -> bool {

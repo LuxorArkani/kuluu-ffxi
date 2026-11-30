@@ -611,6 +611,8 @@ pub fn run(args: NativeRunArgs) -> Result<()> {
     // phases: a UI-button click there resolves to an empty world hit and would
     // open the no-target action menu, which then leaks into the game on zone-in.
     app.insert_resource(kuluu_render::MouseScheme::Direct);
+    app.insert_resource(kuluu_render::camera::ChaseBearingHold(true));
+    app.insert_resource(kuluu_render::target_strobe::TargetStrobeEnabled(false));
     app.add_systems(
         Update,
         mouse_actions::default_action_system.run_if(in_state(AppPhase::InGame)),

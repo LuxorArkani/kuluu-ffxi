@@ -13,18 +13,26 @@ const ARROW_ENGAGED_COLOR: Color = Color::srgb(1.00, 0.22, 0.26);
 
 const ARROW_BORDER_COLOR: Color = Color::srgb(0.02, 0.02, 0.03);
 
-const ARROW_WIDTH: f32 = 0.55;
-const ARROW_HEIGHT: f32 = 0.42;
+const ARROW_WIDTH: f32 = 0.40;
+const ARROW_HEIGHT: f32 = 0.30;
 
 const ARROW_TIP_ABOVE_ANCHOR: f32 = 0.30;
 
 const ARROW_BOB_AMPLITUDE: f32 = 0.08;
 const ARROW_BOB_FREQUENCY: f32 = 3.0;
 
-const ARROW_FILL_SCANLINES: u32 = 18;
+/// The fill is a stack of gizmo lines of constant pixel width. The count follows the camera
+/// distance, so the lines touch at close range and the fill shows no gaps.
+const ARROW_FILL_SCANLINES_MIN: f32 = 18.0;
+const ARROW_FILL_SCANLINES_MAX: f32 = 220.0;
+const ARROW_FILL_SCANLINES_AT_ONE_YALM: f32 = 260.0;
+
+fn arrow_fill_scanlines(camera_distance: f32) -> u32 {
+    (ARROW_FILL_SCANLINES_AT_ONE_YALM / camera_distance.max(f32::EPSILON))
+        .clamp(ARROW_FILL_SCANLINES_MIN, ARROW_FILL_SCANLINES_MAX) as u32
+}
 
 const ARROW_BORDER_LIFT: f32 = 0.02;
-const ARROW_BORDER_THICK: f32 = 0.02;
 
 const RING_Y_LIFT: f32 = 0.08;
 
@@ -40,15 +48,15 @@ const MAX_GROUND_STEP: f32 = 2.0;
 const RING_NEUTRAL_RGB: [f32; 3] = [1.00, 0.82, 0.30];
 const RING_ENGAGED_RGB: [f32; 3] = [1.00, 0.16, 0.12];
 
-const RING_GLOW_GAIN: f32 = 5.0;
+const RING_GLOW_GAIN: f32 = 1.8;
 
 const RING_PULSE_HZ: f32 = 0.85;
-const RING_PULSE_DEPTH: f32 = 0.35;
-const RING_BREATH_DEPTH: f32 = 0.04;
+const RING_PULSE_DEPTH: f32 = 0.25;
+const RING_BREATH_DEPTH: f32 = 0.0;
 
-const RING_THICKNESS: [f32; 3] = [-0.045, 0.0, 0.045];
+const RING_THICKNESS: [f32; 1] = [0.0];
 
-const RING_TICKS: usize = 12;
+const RING_TICKS: usize = 0;
 const RING_TICK_LEN: f32 = 0.18;
 const RING_SPIN_RATE: f32 = 0.7;
 
@@ -232,28 +240,21 @@ fn draw_camera_facing_arrow(
     let top_left = top_center - half;
     let top_right = top_center + half;
 
-    for i in 0..=ARROW_FILL_SCANLINES {
-        let f = i as f32 / ARROW_FILL_SCANLINES as f32;
+    let scanlines = arrow_fill_scanlines(cam_pos.distance(apex));
+    for i in 0..=scanlines {
+        let f = i as f32 / scanlines as f32;
         let l = apex.lerp(top_left, f);
         let r = apex.lerp(top_right, f);
         gizmos.line(l, r, fill);
     }
 
     let toward = to_cam * ARROW_BORDER_LIFT;
-    let offsets = [
-        Vec3::ZERO,
-        right * ARROW_BORDER_THICK,
-        -right * ARROW_BORDER_THICK,
-        up * ARROW_BORDER_THICK,
-    ];
-    for off in offsets {
-        let a = apex + toward + off;
-        let tl = top_left + toward + off;
-        let tr = top_right + toward + off;
-        gizmos.line(a, tl, border);
-        gizmos.line(a, tr, border);
-        gizmos.line(tl, tr, border);
-    }
+    let a = apex + toward;
+    let tl = top_left + toward;
+    let tr = top_right + toward;
+    gizmos.line(a, tl, border);
+    gizmos.line(a, tr, border);
+    gizmos.line(tl, tr, border);
 }
 
 fn ring_pulse(seconds: f32) -> (f32, f32) {

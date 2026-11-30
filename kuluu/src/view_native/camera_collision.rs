@@ -253,7 +253,10 @@ const TURN_OWED_SETTLED_RAD: f32 = 1e-3;
 /// stays centered and rotation orbits the focus; with the spring off the eye
 /// sits on the leash's goal and this reduces to the plain centered behavior.
 pub fn resolve_camera(
-    mode: Res<CameraMode>,
+    (mode, bearing_hold): (
+        Res<CameraMode>,
+        Option<Res<kuluu_render::camera::ChaseBearingHold>>,
+    ),
     settings: Res<kuluu_render::GraphicsSettings>,
     mut chase: ResMut<ChaseCamera>,
     step: Res<kuluu_render::camera::CameraStepSmoothing>,
@@ -480,7 +483,9 @@ pub fn resolve_camera(
     // `.agents/skills/retail-observe/references/2026-10-07-camera-orbit-channels.md` from the body-facing
     // producer at FFXiMain.dll retail-2026-09 RVA 0xA692A..0xA6998 — is left unimplemented here, because
     // that record does not establish applying it to direct camera actions.
+    let hold_bearing = bearing_hold.is_some_and(|hold| hold.0) && !locked;
     let (focus, eye_prev) = match (leash_state.eye, leash_state.yaw) {
+        _ if hold_bearing => (focus, focus + yaw_dir(chase.yaw) * max_h),
         (Some(e), _) if !chase.snap_to_anchor && locked => {
             (focus, focus + yaw_dir(chase.yaw) * (e - focus).length())
         }

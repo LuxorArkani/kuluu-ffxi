@@ -12,6 +12,16 @@ const STROBE_PULSES: f32 = 3.0;
 
 const STROBE_PEAK: f32 = 0.6;
 
+/// Whether a new target flashes its whole model. A host inserts `false` to turn the flash off.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TargetStrobeEnabled(pub bool);
+
+impl Default for TargetStrobeEnabled {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
 #[derive(Resource, Default)]
 pub struct StrobeState {
     last_target: Option<u32>,
@@ -30,7 +40,11 @@ pub fn target_strobe_system(
     mut state: ResMut<StrobeState>,
     q_actors: Query<&FfxiRenderActor>,
     mut registry: ResMut<FfxiSkinRegistry>,
+    enabled: Option<Res<TargetStrobeEnabled>>,
 ) {
+    if enabled.is_some_and(|e| !e.0) {
+        return;
+    }
     let cur = target.id;
     if state.last_target != cur {
         if let Some(old) = state.active.take() {

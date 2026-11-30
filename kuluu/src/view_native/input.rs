@@ -1306,8 +1306,8 @@ pub fn dispatch_movement_system(
     // retune the carve circle and the camera follow, which need in-game
     // verification and the numpad-character key layout before they are worth
     // taking.
-    let any_strafe = bindings.pressed(Action::StrafeLeft, keys)
-        || bindings.pressed(Action::StrafeRight, keys)
+    let any_strafe = bindings.pressed_allowing_shift(Action::StrafeLeft, keys)
+        || bindings.pressed_allowing_shift(Action::StrafeRight, keys)
         || pad_move.x != 0.0;
     if any_strafe {
         let now = Instant::now();
@@ -1321,20 +1321,20 @@ pub fn dispatch_movement_system(
         autorun.strafe_held_since = None;
     }
 
-    let turn_left = bindings.pressed(Action::TurnLeft, keys);
-    let turn_right = bindings.pressed(Action::TurnRight, keys);
+    let turn_left = bindings.pressed_allowing_shift(Action::TurnLeft, keys);
+    let turn_right = bindings.pressed_allowing_shift(Action::TurnRight, keys);
     let pad_steer_x = pad_move.x;
 
     let mouse_run = *env.mouse_scheme == kuluu_render::MouseScheme::Direct
         && env.pointer.left
         && env.pointer.right;
     let mut resolved = resolve_move_inputs(
-        bindings.pressed(Action::MoveForward, keys) || mouse_run,
-        bindings.pressed(Action::MoveBackward, keys),
+        bindings.pressed_allowing_shift(Action::MoveForward, keys) || mouse_run,
+        bindings.pressed_allowing_shift(Action::MoveBackward, keys),
         turn_left,
         turn_right,
-        bindings.pressed(Action::StrafeLeft, keys),
-        bindings.pressed(Action::StrafeRight, keys),
+        bindings.pressed_allowing_shift(Action::StrafeLeft, keys),
+        bindings.pressed_allowing_shift(Action::StrafeRight, keys),
         rotate_left,
         rotate_right,
         autorun.phantom_forward,

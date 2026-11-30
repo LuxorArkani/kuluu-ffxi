@@ -160,6 +160,10 @@ pub enum MouseScheme {
     Direct,
 }
 
+/// One wheel notch under [`MouseScheme::Direct`] buys this many retail notches of zoom, so the full
+/// zoom band takes about nine notches in place of fifty-five.
+const DIRECT_WHEEL_NOTCH_GAIN: i32 = 6;
+
 /// A common desktop mouse-look rate: about a quarter of a degree for each pixel of motion.
 const DEFAULT_LOOK_RADIANS_PER_PIXEL: f32 = 0.004;
 
@@ -321,6 +325,7 @@ pub fn collect_mouse_system(
     state.wheel = 0.0;
     state.left_drag_ended = false;
     state.right_drag_ended = false;
+    let direct = scheme.is_some_and(|s| *s == MouseScheme::Direct);
 
     for ev in motion.read() {
         tracing::trace!(target: "input_trace", delta = ?ev.delta, "Raw mouse motion");
@@ -417,13 +422,16 @@ pub fn collect_mouse_system(
         delta_secs,
     );
     // The two buttons together are the run chord, not two clicks.
-    if scheme.is_some_and(|s| *s == MouseScheme::Direct) && pointer.left && pointer.right {
+    if direct && pointer.left && pointer.right {
         pointer.left_dragged = true;
         pointer.right_dragged = true;
     }
 
     if !matches!(*mode, InputMode::World) {
-        state.delta = Vec2::ZERO;
+        // The direct scheme turns the camera behind an open menu, so it keeps the motion.
+        if !direct {
+            state.delta = Vec2::ZERO;
+        }
         state.wheel = 0.0;
     }
 }
@@ -457,7 +465,7 @@ pub fn mouse_camera_system(
         None
     };
     let drag_active = drag.is_some();
-    if matches!(*input_mode, InputMode::World) && *scheme == MouseScheme::Direct {
+    if *scheme == MouseScheme::Direct {
         if drag_active {
             let turn = direct_look_delta(pointer.delta, *look);
             let (lo, hi) = match mode {
@@ -515,6 +523,7 @@ pub fn mouse_camera_system(
 pub fn wheel_zoom_accumulate_system(
     pointer: Res<MousePointer>,
     mode: Res<InputMode>,
+    scheme: Res<MouseScheme>,
     mut remainder: Local<f32>,
     mut owed: ResMut<WheelZoom>,
 ) {
@@ -527,7 +536,11 @@ pub fn wheel_zoom_accumulate_system(
     let notches = remainder.trunc() as i32;
     *remainder -= notches as f32;
     if notches != 0 {
-        owed.add_notches(notches);
+        let gain = match *scheme {
+            MouseScheme::Retail => 1,
+            MouseScheme::Direct => DIRECT_WHEEL_NOTCH_GAIN,
+        };
+        owed.add_notches(notches * gain);
     }
 }
 

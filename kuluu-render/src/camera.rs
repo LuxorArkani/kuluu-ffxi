@@ -150,6 +150,11 @@ pub struct ChaseCamera {
     pub turn_owed: f32,
 }
 
+/// The chase eye holds its bearing from the player, so only a camera input turns the view. Without
+/// it the eye is a world point on a leash, and a sideways run swings the view round.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ChaseBearingHold(pub bool);
+
 impl ChaseCamera {
     pub const PITCH_MIN: f32 = -0.30;
 
