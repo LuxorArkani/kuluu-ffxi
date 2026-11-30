@@ -410,6 +410,10 @@ fn curl(url: &str, dest: &Path, cancel: &Cancel, on_bytes: &dyn Fn(u64)) -> Resu
     }
 }
 
+/// RAR5 stores member names with forward slashes (rarlab.com/technote.htm);
+/// unrar returns them with the host separator, and `scan_volume` does not.
+const RAR_PATH_SEPARATOR: &str = "/";
+
 fn extract_members(
     part1: &Path,
     wanted: &[String],
@@ -424,7 +428,11 @@ fn extract_members(
         let Some(header) = archive.read_header().map_err(|e| e.to_string())? else {
             break;
         };
-        let name = header.entry().filename.to_string_lossy().into_owned();
+        let name = header
+            .entry()
+            .filename
+            .to_string_lossy()
+            .replace(std::path::MAIN_SEPARATOR, RAR_PATH_SEPARATOR);
         archive = if let Some(pos) = remaining.iter().position(|w| **w == name) {
             remaining.remove(pos);
             report(Progress::MemberExtracting { name: name.clone() });
