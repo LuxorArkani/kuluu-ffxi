@@ -10,20 +10,21 @@ use bevy::ui_widgets::Button;
 
 use crate::hud::menu::{self, MenuRowActivated};
 use crate::hud::style::{self, theme};
-use crate::hud::window::{self, HudWindow, HudWindowCloseRequested};
+use crate::hud::window::{self, palette, HudWindow, HudWindowCloseRequested};
 use crate::input_mode::{InputMode, MenuKind};
+use crate::ui_font::Typeface;
 
 const PANEL_TITLE: &str = "Menu";
 const TITLE_FONT_PX: f32 = 16.0;
-const HEADER_FONT_PX: f32 = 12.0;
-const ENTRY_FONT_PX: f32 = 15.0;
+const HEADER_FONT_PX: f32 = 13.0;
+const ENTRY_FONT_PX: f32 = 14.0;
 const COLUMN_WIDTH_PX: f32 = 150.0;
 const COLUMN_GAP_PX: f32 = 18.0;
 const HEADER_GAP_PX: f32 = 3.0;
 const HEADER_BOTTOM_PX: f32 = 4.0;
 const ENTRY_PAD_X_PX: f32 = 8.0;
 const ENTRY_PAD_Y_PX: f32 = 3.0;
-const ENTRY_RADIUS_PX: f32 = 3.0;
+const ENTRY_RADIUS_PX: f32 = 5.0;
 const COLUMNS_PAD_PX: f32 = 6.0;
 
 #[derive(Component)]
@@ -93,7 +94,8 @@ fn spawn_columns(row: &mut ChildSpawnerCommands) {
             column.spawn((
                 Text::new(group.header.to_uppercase()),
                 style::text_font(HEADER_FONT_PX),
-                TextColor(theme::MUTED),
+                Typeface::Heading,
+                TextColor(palette::HEADING),
                 Node {
                     margin: UiRect::bottom(Val::Px(HEADER_BOTTOM_PX)),
                     ..default()
@@ -116,7 +118,8 @@ fn spawn_columns(row: &mut ChildSpawnerCommands) {
                         entry.spawn((
                             Text::new(label),
                             style::text_font(ENTRY_FONT_PX),
-                            TextColor(theme::TEXT),
+                            Typeface::Body,
+                            TextColor(palette::TEXT),
                             Pickable::IGNORE,
                         ));
                     });
@@ -165,7 +168,7 @@ pub fn update_command_menu(
             .get(entry.index)
             .is_some_and(|label| menu::root_entry_built(label));
         let want_bg = if selected {
-            theme::CURSOR_BG
+            palette::SELECT_BG
         } else {
             Color::NONE
         };
@@ -173,9 +176,9 @@ pub fn update_command_menu(
             bg.0 = want_bg;
         }
         let want_text = match (selected, built) {
-            (true, _) => theme::CURSOR,
-            (false, true) => theme::TEXT,
-            (false, false) => theme::FAINT,
+            (true, _) => palette::SELECT_TEXT,
+            (false, true) => palette::TEXT,
+            (false, false) => palette::FAINT,
         };
         for child in children.iter() {
             if let Ok(mut color) = text_q.get_mut(child) {

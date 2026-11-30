@@ -12,20 +12,41 @@ use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
 use bevy::ui_widgets::Button;
 
-use crate::hud::style::{self, theme};
+use crate::hud::style;
 use crate::mouse::{HudDragCapture, MousePointer};
+use crate::ui_font::Typeface;
+
+/// The colors of a window: charcoal panels with a pale gold edge.
+pub mod palette {
+    use bevy::prelude::Color;
+
+    pub const PANEL_BG: Color = Color::srgba(0.169, 0.176, 0.192, 0.97);
+    pub const EDGE: Color = Color::srgb(0.710, 0.639, 0.478);
+    pub const TITLE_BAR_BG: Color = Color::srgb(0.251, 0.263, 0.290);
+    pub const TITLE_TEXT: Color = Color::srgb(0.945, 0.906, 0.776);
+    pub const TEXT: Color = Color::srgb(0.925, 0.933, 0.949);
+    pub const MUTED: Color = Color::srgb(0.788, 0.796, 0.820);
+    pub const FAINT: Color = Color::srgb(0.604, 0.616, 0.651);
+    pub const HEADING: Color = Color::srgb(0.839, 0.780, 0.588);
+    pub const SELECT_BG: Color = Color::srgb(0.341, 0.322, 0.247);
+    pub const SELECT_TEXT: Color = Color::srgb(1.0, 0.953, 0.769);
+    /// The fill of a value pill, an item slot and the scrollbar track.
+    pub const WELL: Color = Color::srgb(0.122, 0.129, 0.141);
+    pub const SCROLL_THUMB: Color = Color::srgb(0.553, 0.565, 0.600);
+}
 
 /// Windows stack above the grouped command panel.
 const WINDOW_BASE_Z: i32 = 30;
 const TITLE_BAR_GAP_PX: f32 = 12.0;
-const TITLE_BAR_BOTTOM_PX: f32 = 6.0;
-const TITLE_BAR_PAD_Y_PX: f32 = 5.0;
-const TITLE_BAR_BG: Color = Color::srgba(0.11, 0.16, 0.32, 0.96);
-const FRAME_PAD_X_PX: f32 = 12.0;
-const FRAME_PAD_Y_PX: f32 = 10.0;
-const FRAME_RADIUS_PX: f32 = 6.0;
-const CLOSE_PAD_X_PX: f32 = 6.0;
-const CLOSE_FONT_PX: f32 = 14.0;
+const TITLE_BAR_BOTTOM_PX: f32 = 8.0;
+const TITLE_BAR_PAD_Y_PX: f32 = 3.0;
+const TITLE_FONT_PX: f32 = 22.0;
+const FRAME_PAD_X_PX: f32 = 14.0;
+const FRAME_PAD_Y_PX: f32 = 12.0;
+const FRAME_RADIUS_PX: f32 = 8.0;
+const CLOSE_SIZE_PX: f32 = 22.0;
+const CLOSE_RADIUS_PX: f32 = 3.0;
+const CLOSE_FONT_PX: f32 = 13.0;
 const CLOSE_LABEL: &str = "x";
 
 #[derive(Component, Debug, Default, Clone, Copy)]
@@ -84,22 +105,28 @@ pub fn centring_container() -> (Node, Pickable) {
     )
 }
 
-/// The outer chrome of a window: the HUD frame colors, with round corners.
+/// The outer chrome of a window: a charcoal panel with a gold edge and round corners.
 pub fn window_frame() -> (Node, BackgroundColor, BorderColor) {
-    let (mut node, bg, border) = style::window_frame();
+    let (mut node, _, _) = style::window_frame();
     node.padding = UiRect::axes(Val::Px(FRAME_PAD_X_PX), Val::Px(FRAME_PAD_Y_PX));
     node.border_radius = BorderRadius::all(Val::Px(FRAME_RADIUS_PX));
-    (node, bg, border)
+    node.row_gap = Val::Px(0.0);
+    (
+        node,
+        BackgroundColor(palette::PANEL_BG),
+        BorderColor::all(palette::EDGE),
+    )
 }
 
 /// A title bar: the caller's title on the left, the close button on the right. It covers the top
-/// of a `window_frame` from edge to edge.
+/// of a `window_frame` from edge to edge, with a gold line under it. The title takes the window
+/// title font, size and color, whatever the caller's bundle sets.
 pub fn spawn_title_bar(parent: &mut ChildSpawnerCommands, title: impl Bundle) {
     parent
         .spawn((
             HudWindowTitleBar,
-            BackgroundColor(TITLE_BAR_BG),
-            BorderColor::all(theme::FRAME_EDGE),
+            BackgroundColor(palette::TITLE_BAR_BG),
+            BorderColor::all(palette::EDGE),
             Node {
                 flex_direction: FlexDirection::Row,
                 justify_content: JustifyContent::SpaceBetween,
@@ -118,21 +145,34 @@ pub fn spawn_title_bar(parent: &mut ChildSpawnerCommands, title: impl Bundle) {
             },
         ))
         .with_children(|bar| {
-            bar.spawn((title, Pickable::IGNORE));
+            bar.spawn((title, Pickable::IGNORE)).insert((
+                Typeface::Title,
+                style::text_font(TITLE_FONT_PX),
+                TextColor(palette::TITLE_TEXT),
+            ));
             bar.spawn((
                 HudWindowClose,
                 Button,
                 Hovered::default(),
+                BackgroundColor(palette::PANEL_BG),
+                BorderColor::all(palette::EDGE),
                 Node {
-                    padding: UiRect::horizontal(Val::Px(CLOSE_PAD_X_PX)),
+                    width: Val::Px(CLOSE_SIZE_PX),
+                    height: Val::Px(CLOSE_SIZE_PX),
+                    flex_shrink: 0.0,
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    border: UiRect::all(Val::Px(1.0)),
+                    border_radius: BorderRadius::all(Val::Px(CLOSE_RADIUS_PX)),
                     ..default()
                 },
             ))
             .with_children(|close| {
                 close.spawn((
                     Text::new(CLOSE_LABEL),
+                    Typeface::BodyStrong,
                     style::text_font(CLOSE_FONT_PX),
-                    TextColor(theme::MUTED),
+                    TextColor(palette::TITLE_TEXT),
                     Pickable::IGNORE,
                 ));
             });
@@ -161,10 +201,8 @@ pub fn hud_window_press_system(
         if press.button != PointerButton::Primary {
             continue;
         }
-        let Some(window) = self_and_ancestors(press.entity, &parents)
-            .into_iter()
-            .find(|e| windows.contains(*e))
-        else {
+        let chain = self_and_ancestors(press.entity, &parents);
+        let Some(window) = chain.iter().copied().find(|e| windows.contains(*e)) else {
             continue;
         };
         capture.0 = true;
@@ -172,9 +210,7 @@ pub fn hud_window_press_system(
             stack.top += 1;
             commands.entity(window).insert(GlobalZIndex(stack.top));
         }
-        let on_close = self_and_ancestors(press.entity, &parents)
-            .into_iter()
-            .any(|e| close_buttons.contains(e));
+        let on_close = chain.iter().any(|e| close_buttons.contains(*e));
         if on_close && closed.insert(window) {
             close.write(HudWindowCloseRequested { window });
         }

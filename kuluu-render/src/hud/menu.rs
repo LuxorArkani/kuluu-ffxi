@@ -8,7 +8,9 @@ use crate::graphics_settings::{
     MenuRow, CONFIG_SECTIONS, DLSS_CONFIG_SECTIONS, GRAPHICS_SECTIONS,
 };
 use crate::hud::style::{self, theme};
+use crate::hud::window::palette;
 use crate::input_mode::{InputMode, MenuKind, MenuStack};
+use crate::ui_font::Typeface;
 
 pub const ROOT_LOG_OUT: &str = "Log Out";
 pub const ROOT_SHUT_DOWN: &str = "Shut Down";
@@ -917,7 +919,21 @@ pub struct MainMenuScrollBelow;
 const SCROLL_TRACK_WIDTH_PX: f32 = 6.0;
 const SCROLL_TRACK_GAP_PX: f32 = 8.0;
 const SCROLL_RADIUS_PX: f32 = 3.0;
-const ROW_RADIUS_PX: f32 = 3.0;
+const ROW_RADIUS_PX: f32 = 5.0;
+const ROW_PAD_X_PX: f32 = 9.0;
+const ROW_PAD_Y_PX: f32 = 3.0;
+
+/// The value of a settings row, in a pill at the right of the row.
+#[derive(Component)]
+pub struct MainMenuRowValue {
+    pub slot: usize,
+}
+
+const VALUE_FONT_PX: f32 = 13.0;
+const VALUE_RIGHT_PX: f32 = 6.0;
+const VALUE_TOP_PX: f32 = 3.0;
+const VALUE_PAD_X_PX: f32 = 10.0;
+const VALUE_RADIUS_PX: f32 = 9.0;
 
 fn menu_row(slot: usize) -> impl Bundle {
     (
@@ -965,24 +981,50 @@ fn spawn_list_window(parent: &mut ChildSpawnerCommands) {
                 body.spawn(Node {
                     flex_direction: FlexDirection::Column,
                     flex_grow: 1.0,
-                    row_gap: Val::Px(1.0),
                     overflow: Overflow::clip(),
                     ..default()
                 })
                 .with_children(|rows| {
                     for slot in 0..MAX_ENTRY_COUNT {
-                        rows.spawn((
-                            menu_row(slot),
-                            Node {
-                                border_radius: BorderRadius::all(Val::Px(ROW_RADIUS_PX)),
-                                ..default()
-                            },
-                        ));
+                        rows.spawn(Node::default()).with_children(|cell| {
+                            cell.spawn((
+                                menu_row(slot),
+                                Typeface::Body,
+                                Node {
+                                    width: Val::Percent(100.0),
+                                    padding: UiRect::axes(
+                                        Val::Px(ROW_PAD_X_PX),
+                                        Val::Px(ROW_PAD_Y_PX),
+                                    ),
+                                    border_radius: BorderRadius::all(Val::Px(ROW_RADIUS_PX)),
+                                    ..default()
+                                },
+                            ));
+                            cell.spawn((
+                                MainMenuRowValue { slot },
+                                Typeface::Body,
+                                Text::new(""),
+                                text_nowrap(),
+                                style::text_font(VALUE_FONT_PX),
+                                TextColor(palette::MUTED),
+                                BackgroundColor(palette::WELL),
+                                Pickable::IGNORE,
+                                Node {
+                                    position_type: PositionType::Absolute,
+                                    right: Val::Px(VALUE_RIGHT_PX),
+                                    top: Val::Px(VALUE_TOP_PX),
+                                    padding: UiRect::horizontal(Val::Px(VALUE_PAD_X_PX)),
+                                    border_radius: BorderRadius::all(Val::Px(VALUE_RADIUS_PX)),
+                                    display: Display::None,
+                                    ..default()
+                                },
+                            ));
+                        });
                     }
                 });
                 body.spawn((
                     MainMenuScrollTrack,
-                    BackgroundColor(theme::CELL_BG),
+                    BackgroundColor(palette::WELL),
                     Node {
                         width: Val::Px(SCROLL_TRACK_WIDTH_PX),
                         flex_shrink: 0.0,
@@ -1003,7 +1045,7 @@ fn spawn_list_window(parent: &mut ChildSpawnerCommands) {
                     ));
                     track.spawn((
                         MainMenuScrollThumb,
-                        BackgroundColor(theme::FRAME_EDGE),
+                        BackgroundColor(palette::SCROLL_THUMB),
                         Node {
                             width: Val::Percent(100.0),
                             flex_shrink: 0.0,
@@ -1571,8 +1613,22 @@ pub fn update_main_menu(
             &mut Text,
             &mut TextColor,
             &mut BackgroundColor,
+            Option<&mut Typeface>,
         ),
         Without<MainMenuTitle>,
+    >,
+    mut value_q: Query<
+        (&MainMenuRowValue, &mut Node, &mut Text, &mut TextColor),
+        (
+            Without<MainMenu>,
+            Without<MainMenuPane>,
+            Without<MainMenuRow>,
+            Without<MainMenuTitle>,
+            Without<MainMenuNotice>,
+            Without<MainMenuScrollTrack>,
+            Without<MainMenuScrollThumb>,
+            Without<MainMenuScrollAbove>,
+        ),
     >,
     mut title_q: Query<(&MainMenuTitle, &mut Text), Without<MainMenuRow>>,
     mut notice_q: Query<
@@ -1651,7 +1707,7 @@ pub fn update_main_menu(
     }
 
     let Some(view) = view else {
-        for (_, mut row_node, _, _, _) in row_q.iter_mut() {
+        for (_, mut row_node, _, _, _, _) in row_q.iter_mut() {
             hide(&mut row_node);
         }
         return;
@@ -1701,7 +1757,8 @@ pub fn update_main_menu(
         .as_ref()
         .is_some_and(|clock| clock.debug_hold_active());
 
-    for (row, mut row_node, mut text, mut color, mut bg) in row_q.iter_mut() {
+    let mut values: Vec<Option<(String, bool)>> = vec![None; MAX_ENTRY_COUNT];
+    for (row, mut row_node, mut text, mut color, mut bg, typeface) in row_q.iter_mut() {
         let list_idx = viewport_start + row.slot;
         if row.slot >= window || list_idx >= total {
             hide(&mut row_node);
@@ -1738,17 +1795,48 @@ pub fn update_main_menu(
         );
 
         let is_cursor = view.cursor == list_idx;
-        let is_header = matches!(
+        let settings_row = matches!(
             view.kind,
             MenuKind::Config | MenuKind::Graphics | MenuKind::GraphicsDlss
-        ) && matches!(
-            settings_row_at(view.kind, list_idx, settings.dlss_supported),
-            Some(MenuRow::Header(_))
-        );
-        let (want, want_color, want_bg) = if root_grouped() && is_header {
-            (body.to_uppercase(), theme::MUTED, Color::NONE)
-        } else if root_grouped() && is_cursor {
-            (format!("  {body}"), theme::CURSOR, theme::CURSOR_BG)
+        )
+        .then(|| settings_row_at(view.kind, list_idx, settings.dlss_supported))
+        .flatten();
+        let is_header = matches!(settings_row, Some(MenuRow::Header(_)));
+        let (want, want_color, want_bg) = if root_grouped() {
+            // The window row: a label in the window font, and the value of a setting in a pill.
+            let field = settings_row.and_then(MenuRow::field);
+            let label = match field {
+                Some(field) => field.label().to_string(),
+                None => body.clone(),
+            };
+            if let Some(field) = field {
+                if let Some(value) = values.get_mut(row.slot) {
+                    *value = Some((settings.value_label(field), is_cursor));
+                }
+            }
+            let face = if is_header {
+                Typeface::Heading
+            } else if is_cursor {
+                Typeface::BodyStrong
+            } else {
+                Typeface::Body
+            };
+            if let Some(mut typeface) = typeface {
+                if *typeface != face {
+                    *typeface = face;
+                }
+            }
+            let unbuilt = view.kind == MenuKind::Status
+                && !crate::hud::status_panel::status_entry_built(list_idx);
+            if is_header {
+                (label.to_uppercase(), palette::HEADING, Color::NONE)
+            } else if is_cursor {
+                (label, palette::SELECT_TEXT, palette::SELECT_BG)
+            } else if unbuilt {
+                (label, palette::FAINT, Color::NONE)
+            } else {
+                (label, palette::TEXT, Color::NONE)
+            }
         } else if is_cursor {
             (format!("> {body}"), theme::CURSOR, Color::NONE)
         } else if view.kind == MenuKind::Status
@@ -1766,6 +1854,31 @@ pub fn update_main_menu(
         }
         if bg.0 != want_bg {
             bg.0 = want_bg;
+        }
+    }
+    for (value, mut value_node, mut value_text, mut value_color) in value_q.iter_mut() {
+        let shown = values.get(value.slot).and_then(|v| v.as_ref());
+        let want_display = if shown.is_some() {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if value_node.display != want_display {
+            value_node.display = want_display;
+        }
+        let Some((label, selected)) = shown else {
+            continue;
+        };
+        if **value_text != *label {
+            **value_text = label.clone();
+        }
+        let want_color = if *selected {
+            palette::SELECT_TEXT
+        } else {
+            palette::MUTED
+        };
+        if value_color.0 != want_color {
+            value_color.0 = want_color;
         }
     }
 }

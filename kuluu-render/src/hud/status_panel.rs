@@ -157,7 +157,7 @@ fn spawn_status_window(commands: &mut Commands) {
     commands
         .spawn((crate::components::InGameEntity, container, pick))
         .with_children(|screen| {
-            let (mut frame, bg, border) = style::window_frame();
+            let (mut frame, bg, border) = crate::hud::window::window_frame();
             frame.width = Val::Px(PANEL_WIDTH_PX);
             frame.left = Val::Px(PROFILE_WINDOW_OFFSET.x);
             frame.top = Val::Px(PROFILE_WINDOW_OFFSET.y);

@@ -9,23 +9,79 @@ use bevy::text::{Font, FontSource, TextFont};
 // symbols, so glyphs like ▶ render as tofu. This font covers them across the HUD.
 pub const DEJAVU_SANS_MONO: &[u8] = include_bytes!("../assets/fonts/DejaVuSansMono.ttf");
 
+// The window fonts (SIL Open Font License; see assets/fonts/OFL-*.txt).
+pub const CORMORANT_GARAMOND_BOLD: &[u8] =
+    include_bytes!("../assets/fonts/CormorantGaramond-Bold.ttf");
+pub const RAJDHANI_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Rajdhani-SemiBold.ttf");
+pub const INTER_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
+pub const INTER_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.ttf");
+
 #[derive(Resource, Default)]
 pub struct UiFont(pub Handle<Font>);
 
-pub fn load_ui_font(mut fonts: ResMut<Assets<Font>>, mut ui_font: ResMut<UiFont>) {
+/// The font of a text entity in a HUD window. Text with no `Typeface` keeps the HUD mono font.
+/// A change of the component changes the font.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Typeface {
+    /// A window title.
+    Title,
+    /// A section heading.
+    Heading,
+    Body,
+    BodyStrong,
+}
+
+#[derive(Resource, Default)]
+pub struct WindowFonts {
+    title: Handle<Font>,
+    heading: Handle<Font>,
+    body: Handle<Font>,
+    body_strong: Handle<Font>,
+}
+
+impl WindowFonts {
+    fn source(&self, typeface: Typeface) -> FontSource {
+        FontSource::Handle(match typeface {
+            Typeface::Title => self.title.clone(),
+            Typeface::Heading => self.heading.clone(),
+            Typeface::Body => self.body.clone(),
+            Typeface::BodyStrong => self.body_strong.clone(),
+        })
+    }
+}
+
+pub fn load_ui_font(
+    mut fonts: ResMut<Assets<Font>>,
+    mut ui_font: ResMut<UiFont>,
+    mut window_fonts: ResMut<WindowFonts>,
+) {
     // Parse errors surface later in the text pipeline under Parley; the
     // unit tests below gate the bundled bytes at build time instead.
     ui_font.0 = fonts.add(Font::from_bytes(DEJAVU_SANS_MONO.to_vec()));
+    *window_fonts = WindowFonts {
+        title: fonts.add(Font::from_bytes(CORMORANT_GARAMOND_BOLD.to_vec())),
+        heading: fonts.add(Font::from_bytes(RAJDHANI_SEMIBOLD.to_vec())),
+        body: fonts.add(Font::from_bytes(INTER_REGULAR.to_vec())),
+        body_strong: fonts.add(Font::from_bytes(INTER_SEMIBOLD.to_vec())),
+    };
 }
 
-pub fn apply_ui_font(ui_font: Res<UiFont>, mut q: Query<&mut TextFont, Added<TextFont>>) {
+pub fn apply_ui_font(
+    ui_font: Res<UiFont>,
+    window_fonts: Res<WindowFonts>,
+    mut q: Query<(&mut TextFont, Option<&Typeface>), Or<(Added<TextFont>, Changed<Typeface>)>>,
+) {
     if ui_font.0 == Handle::default() {
         return;
     }
-    let ours = FontSource::Handle(ui_font.0.clone());
-    for mut text_font in &mut q {
-        if text_font.font != ours {
-            text_font.font = ours.clone();
+    let mono = FontSource::Handle(ui_font.0.clone());
+    for (mut text_font, typeface) in &mut q {
+        let want = match typeface {
+            Some(typeface) => window_fonts.source(*typeface),
+            None => mono.clone(),
+        };
+        if text_font.font != want {
+            text_font.font = want;
         }
     }
 }
@@ -72,6 +128,18 @@ mod tests {
     #[test]
     fn bundled_font_parses_for_ab_glyph() {
         assert!(FontArc::try_from_slice(DEJAVU_SANS_MONO).is_ok());
+    }
+
+    #[test]
+    fn window_fonts_parse() {
+        for bytes in [
+            CORMORANT_GARAMOND_BOLD,
+            RAJDHANI_SEMIBOLD,
+            INTER_REGULAR,
+            INTER_SEMIBOLD,
+        ] {
+            assert!(FontArc::try_from_slice(bytes).is_ok());
+        }
     }
 
     // text_width_px multiplies one advance by the char count, which only holds
