@@ -169,10 +169,16 @@ pub(super) fn confirm_menu_at_cursor(
             StatusEntryKind::PlayTime => {
                 let line =
                     kuluu_render::hud::status_panel::play_time_chat_line(&scene_state.snapshot);
+                kuluu_render::hud::menu::set_menu_notice(kind, cursor, line.clone());
                 push_system_chat_line(scene_state, line);
             }
 
             StatusEntryKind::MasterLevels | StatusEntryKind::MeritPoints => {
+                kuluu_render::hud::menu::set_menu_notice(
+                    kind,
+                    cursor,
+                    format!("{} is not available.", entry.label),
+                );
                 push_system_chat_line(
                     scene_state,
                     format!("[menu] {} — not available", entry.label),
@@ -187,6 +193,11 @@ pub(super) fn confirm_menu_at_cursor(
             | StatusEntryKind::Currencies2
             | StatusEntryKind::Unity
             | StatusEntryKind::JobPoints => {
+                kuluu_render::hud::menu::set_menu_notice(
+                    kind,
+                    cursor,
+                    format!("{} is not built yet.", entry.label),
+                );
                 push_system_chat_line(
                     scene_state,
                     format!("[menu] {} — not yet decoded", entry.label),

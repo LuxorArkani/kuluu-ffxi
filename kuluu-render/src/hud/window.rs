@@ -30,6 +30,16 @@ pub struct HudWindow {
     drag_origin: Vec2,
 }
 
+impl HudWindow {
+    /// A window that opens `offset` away from the centre. Its node needs the same `left` and `top`.
+    pub fn at(offset: Vec2) -> Self {
+        Self {
+            offset,
+            drag_origin: offset,
+        }
+    }
+}
+
 /// The part of a window that moves it.
 #[derive(Component)]
 pub struct HudWindowTitleBar;

@@ -115,7 +115,86 @@ pub struct StatusAttrRow {
 
 pub const PRIMARY_ATTRS: &[&str] = &["STR", "DEX", "VIT", "AGI", "INT", "MND", "CHR"];
 
+/// Where the profile window opens from the centre: to the left of the Status list window.
+const PROFILE_WINDOW_OFFSET: Vec2 = Vec2::new(-270.0, 0.0);
+
+fn profile_header_row() -> impl Bundle {
+    (
+        StatusHeaderRow,
+        Text::new(""),
+        style::text_font(14.0),
+        TextColor(theme::TITLE),
+    )
+}
+
+fn spawn_profile_body(p: &mut ChildSpawnerCommands) {
+    p.spawn((
+        StatusVitalsRow,
+        Text::new(""),
+        style::text_font(13.0),
+        TextColor(theme::TEXT),
+    ));
+    p.spawn((
+        StatusItemLevelRow,
+        Text::new(""),
+        style::text_font(13.0),
+        TextColor(theme::MUTED),
+    ));
+    for attr_index in 0..PRIMARY_ATTRS.len() {
+        p.spawn((
+            StatusAttrRow { attr_index },
+            Text::new(""),
+            style::text_font(13.0),
+            TextColor(theme::TEXT),
+        ));
+    }
+}
+
+/// The profile as a window beside the Status list, for the grouped command panel.
+fn spawn_status_window(commands: &mut Commands) {
+    let (mut container, pick) = crate::hud::window::centring_container();
+    container.display = Display::Flex;
+    commands
+        .spawn((crate::components::InGameEntity, container, pick))
+        .with_children(|screen| {
+            let (mut frame, bg, border) = style::window_frame();
+            frame.width = Val::Px(PANEL_WIDTH_PX);
+            frame.left = Val::Px(PROFILE_WINDOW_OFFSET.x);
+            frame.top = Val::Px(PROFILE_WINDOW_OFFSET.y);
+            frame.display = Display::None;
+            screen
+                .spawn((
+                    StatusPanel,
+                    crate::hud::window::HudWindow::at(PROFILE_WINDOW_OFFSET),
+                    frame,
+                    bg,
+                    border,
+                ))
+                .with_children(|p| {
+                    crate::hud::window::spawn_title_bar(p, profile_header_row());
+                    spawn_profile_body(p);
+                });
+        });
+}
+
+pub fn status_window_close_system(
+    mut requests: MessageReader<crate::hud::window::HudWindowCloseRequested>,
+    panels: Query<(), With<StatusPanel>>,
+    mut open: ResMut<StatusProfileOpen>,
+) {
+    if requests
+        .read()
+        .any(|request| panels.contains(request.window))
+    {
+        open.0 = false;
+    }
+}
+
 pub fn spawn_status_panel(mut commands: Commands) {
+    if crate::hud::menu::root_grouped() {
+        spawn_status_window(&mut commands);
+        return;
+    }
     commands
         .spawn((
             crate::components::InGameEntity,
@@ -136,33 +215,19 @@ pub fn spawn_status_panel(mut commands: Commands) {
             BorderColor::all(theme::FRAME_EDGE),
         ))
         .with_children(|p| {
-            p.spawn((
-                StatusHeaderRow,
-                Text::new(""),
-                style::text_font(14.0),
-                TextColor(theme::TITLE),
-            ));
-            p.spawn((
-                StatusVitalsRow,
-                Text::new(""),
-                style::text_font(13.0),
-                TextColor(theme::TEXT),
-            ));
-            p.spawn((
-                StatusItemLevelRow,
-                Text::new(""),
-                style::text_font(13.0),
-                TextColor(theme::MUTED),
-            ));
-            for attr_index in 0..PRIMARY_ATTRS.len() {
-                p.spawn((
-                    StatusAttrRow { attr_index },
-                    Text::new(""),
-                    style::text_font(13.0),
-                    TextColor(theme::TEXT),
-                ));
-            }
+            p.spawn(profile_header_row());
+            spawn_profile_body(p);
         });
+}
+
+/// Whether a Status entry shows something. The others answer with a notice.
+pub fn status_entry_built(index: usize) -> bool {
+    STATUS_ENTRIES.get(index).is_some_and(|entry| {
+        matches!(
+            entry.kind,
+            StatusEntryKind::Profile | StatusEntryKind::PlayTime
+        )
+    })
 }
 
 #[derive(Resource, Debug, Clone, Copy, Default)]

@@ -353,6 +353,7 @@ impl Plugin for HudPlugin {
                 window::hud_window_press_system,
                 window::hud_window_drag_system,
                 menu::menu_window_close_system,
+                status_panel::status_window_close_system,
             )
                 .chain(),
         );

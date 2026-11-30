@@ -76,6 +76,26 @@ pub fn root_other_page_cursor(cursor: usize) -> usize {
     }
 }
 
+static MENU_NOTICE: std::sync::Mutex<Option<(MenuKind, usize, String)>> =
+    std::sync::Mutex::new(None);
+
+/// A line the list window shows under its rows while the cursor stays on the entry that caused
+/// it. The chat log is collapsed behind an open menu, so an answer there is not visible. A
+/// process value for the same reason as `ROOT_GROUPED`.
+pub fn set_menu_notice(kind: MenuKind, cursor: usize, text: String) {
+    if let Ok(mut notice) = MENU_NOTICE.lock() {
+        *notice = Some((kind, cursor, text));
+    }
+}
+
+fn menu_notice_for(kind: MenuKind, cursor: usize) -> Option<String> {
+    let notice = MENU_NOTICE.lock().ok()?;
+    notice
+        .as_ref()
+        .filter(|(k, c, _)| *k == kind && *c == cursor)
+        .map(|(_, _, text)| text.clone())
+}
+
 static ROOT_GROUPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Selects the grouped Root panel (`hud::command_menu`) in place of the paged pane. A process
@@ -790,6 +810,12 @@ pub struct MainMenu;
 #[derive(Component)]
 pub struct MainMenuTitle;
 
+/// The notice line under the rows of the list window.
+#[derive(Component)]
+pub struct MainMenuNotice;
+
+const NOTICE_FONT_PX: f32 = 12.0;
+
 #[derive(Component)]
 pub struct MainMenuRow {
     pub slot: usize,
@@ -893,6 +919,16 @@ fn spawn_pane_column(parent: &mut ChildSpawnerCommands) {
                 BackgroundColor(Color::NONE),
             ));
         }
+        c.spawn((
+            MainMenuNotice,
+            Text::new(""),
+            style::text_font(NOTICE_FONT_PX),
+            TextColor(theme::WARN),
+            Node {
+                display: Display::None,
+                ..default()
+            },
+        ));
     });
 }
 
@@ -1409,6 +1445,16 @@ pub fn update_main_menu(
         Without<MainMenuTitle>,
     >,
     mut title_q: Query<(&MainMenuTitle, &mut Text), Without<MainMenuRow>>,
+    mut notice_q: Query<
+        (&mut Node, &mut Text),
+        (
+            With<MainMenuNotice>,
+            Without<MainMenu>,
+            Without<MainMenuPane>,
+            Without<MainMenuRow>,
+            Without<MainMenuTitle>,
+        ),
+    >,
 ) {
     let Ok(mut node) = menu_q.single_mut() else {
         return;
@@ -1463,6 +1509,22 @@ pub fn update_main_menu(
         return;
     };
 
+    let notice = menu_notice_for(view.kind, view.cursor);
+    for (mut notice_node, mut notice_text) in notice_q.iter_mut() {
+        let want_display = if notice.is_some() {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if notice_node.display != want_display {
+            notice_node.display = want_display;
+        }
+        let want_text = notice.as_deref().unwrap_or_default();
+        if **notice_text != want_text {
+            **notice_text = want_text.to_string();
+        }
+    }
+
     let (total, viewport_start) =
         resolve_viewport(view.kind, view.cursor, &dynamic, settings.dlss_supported);
     let window = visible_window(view.kind, total);
@@ -1509,6 +1571,10 @@ pub fn update_main_menu(
         let is_cursor = view.cursor == list_idx;
         let (want, want_color, want_bg) = if is_cursor {
             (format!("> {body}"), theme::CURSOR, Color::NONE)
+        } else if view.kind == MenuKind::Status
+            && !crate::hud::status_panel::status_entry_built(list_idx)
+        {
+            (format!("  {body}"), theme::FAINT, Color::NONE)
         } else {
             (format!("  {body}"), theme::TEXT, Color::NONE)
         };
