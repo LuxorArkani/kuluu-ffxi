@@ -31,9 +31,7 @@ const _: () = assert!(FOOTER_RESERVED_PX >= FOOTER_HEIGHT_PX);
 /// below the in-game HUD overlays at 10.
 const FOOTER_Z: i32 = 5;
 
-const DISCORD_BLURPLE: Color = Color::srgb_u8(0x58, 0x65, 0xF2);
 const GITHUB_WHITE: Color = Color::srgb_u8(0xFF, 0xFF, 0xFF);
-const PATREON_CORAL: Color = Color::srgb_u8(0xFF, 0x42, 0x4D);
 
 const HOVER_LIGHTEN: f32 = 0.12;
 
@@ -60,26 +58,20 @@ struct BrandLink {
     tint: Color,
 }
 
-const BRAND_LINK_COUNT: usize = 3;
+const BRAND_LINK_COUNT: usize = 2;
 
 const BRAND_LINKS: [BrandLink; BRAND_LINK_COUNT] = [
     BrandLink {
-        label: "Discord",
-        url: "https://discord.gg/H2RdVASxfZ",
-        png: include_bytes!("../../../assets/ui/brand/discord.png"),
-        tint: DISCORD_BLURPLE,
-    },
-    BrandLink {
         label: "GitHub",
-        url: "https://github.com/jondwillis/kuluu-ffxi",
+        url: env!("CARGO_PKG_REPOSITORY"),
         png: include_bytes!("../../../assets/ui/brand/github.png"),
         tint: GITHUB_WHITE,
     },
     BrandLink {
-        label: "Patreon",
-        url: "https://www.patreon.com/jondwillis",
-        png: include_bytes!("../../../assets/ui/brand/patreon.png"),
-        tint: PATREON_CORAL,
+        label: "Based on Kuluu",
+        url: "https://github.com/jondwillis/kuluu-ffxi",
+        png: include_bytes!("../../../assets/ui/brand/github.png"),
+        tint: GITHUB_WHITE,
     },
 ];
 
@@ -266,7 +258,7 @@ fn despawn_footer(mut commands: Commands, q: Query<Entity, With<LauncherFooter>>
     for e in q.iter() {
         commands.entity(e).despawn();
     }
-    // Without this the three Image handles (and their GPU textures) outlive the
+    // Without this the Image handles (and their GPU textures) outlive the
     // launcher for the rest of the process.
     commands.remove_resource::<BrandIcons>();
 }

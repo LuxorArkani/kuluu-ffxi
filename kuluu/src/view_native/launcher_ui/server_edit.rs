@@ -323,7 +323,7 @@ fn spawn_advanced_fields(panel: &mut ChildSpawnerCommands, form: &ServerEditForm
 }
 
 const POL_FLAVOR_HINTS: [&str; 2] = [
-    "Kuluu signs in to the PlayOnline account itself; no auth server, so the",
+    "Arkanum signs in to the PlayOnline account itself; no auth server, so the",
     "auth port is unused. Host is the FFXI lobby server the account plays on.",
 ];
 

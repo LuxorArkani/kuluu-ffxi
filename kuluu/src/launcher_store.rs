@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-pub const KEYRING_SERVICE: &str = "kuluu";
+pub const KEYRING_SERVICE: &str = "arkanum";
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -79,6 +79,14 @@ pub const HORIZONXI_XILOADER_VERSION: &str = "2.0.0";
 pub const LEGACY_LSB_XILOADER_VERSION: &str = "1.1.5";
 const HORIZONXI_KNOWN_CLIENT: &str = "horizonxi-2023";
 pub const LOCALHOST: &str = "127.0.0.1";
+
+const PRESET_SERVER_NAME: &str = "Arkanum";
+const PRESET_SERVER_HOST: &str = LOCALHOST;
+
+/// The server a first start selects, so a new player does not add one by hand.
+pub fn preset_server() -> ServerProfile {
+    ServerProfile::lsb_defaults(PRESET_SERVER_NAME, PRESET_SERVER_HOST)
+}
 
 pub struct ServerTemplate {
     pub label: &'static str,
@@ -365,7 +373,7 @@ mod tests {
     #[test]
     fn config_path_uses_player_facing_dir() {
         let p = default_path().expect("config dir resolves");
-        assert!(p.ends_with("kuluu/launcher.json"), "got {}", p.display());
+        assert!(p.ends_with("arkanum/launcher.json"), "got {}", p.display());
     }
 
     #[test]

@@ -13,7 +13,7 @@ const MARK_BOTTOM_MARGIN_PX: f32 = 16.0;
 /// screen headings below it.
 const WORDMARK_COLOR: Color = Color::srgb(0.0, 1.0, 1.0);
 
-const WORDMARK: &str = "KULUU";
+const WORDMARK: &str = "ARKANUM";
 
 /// Uploaded once when the plugin is built rather than per screen: the login
 /// screen rebuilds itself on every form change, and the launcher can be

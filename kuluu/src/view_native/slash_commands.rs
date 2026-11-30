@@ -192,7 +192,7 @@ const COMMANDS: &[(&str, &[Command])] = &[
                 names: EXTENSION_HELP_NAMES,
                 set: CommandSet::Core,
                 usage: "",
-                summary: "list Kuluu's own commands",
+                summary: "list Arkanum's own commands",
                 handler: |c| {
                     SlashOutcome::SystemMessage(render_help(c.surface, Surface::Extension))
                 },
@@ -1007,7 +1007,7 @@ const COMMANDS: &[(&str, &[Command])] = &[
 fn render_help(surface: &CommandSurface, which: Surface) -> String {
     let mut out = String::from(match which {
         Surface::Retail => "=== Retail commands ===",
-        Surface::Extension => "=== Kuluu commands ===",
+        Surface::Extension => "=== Arkanum commands ===",
     });
     for (category, entries) in COMMANDS {
         let listed: Vec<&Command> = entries
@@ -1045,7 +1045,7 @@ fn render_help(surface: &CommandSurface, which: Surface) -> String {
         }
     }
     if which == Surface::Retail {
-        out.push_str("\nKuluu's own commands are typed with ");
+        out.push_str("\nArkanum's own commands are typed with ");
         out.push_str(EXTENSION_PREFIX);
         out.push_str(" -- see ");
         out.push_str(EXTENSION_PREFIX);
@@ -5294,7 +5294,7 @@ mod tests {
         );
         match out {
             SlashOutcome::SystemMessage(s) => {
-                assert!(s.starts_with("=== Kuluu commands"), "{s}")
+                assert!(s.starts_with("=== Arkanum commands"), "{s}")
             }
             other => panic!("\u{002F}\u{002F}? did not answer: {other:?}"),
         }

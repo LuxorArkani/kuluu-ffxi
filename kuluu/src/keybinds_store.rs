@@ -151,7 +151,7 @@ mod tests {
     fn default_path_uses_player_facing_dir() {
         let path = KeybindsStore::default_path().unwrap();
         assert!(
-            path.ends_with("kuluu/keybinds.json"),
+            path.ends_with("arkanum/keybinds.json"),
             "got {}",
             path.display()
         );

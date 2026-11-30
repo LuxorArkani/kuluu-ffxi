@@ -323,7 +323,7 @@ const POL_CREDENTIAL_HINTS: [&str; 3] = [
 /// LEGAL.md section 7, said once per profile where the player signs in.
 const POL_TERMS_NOTICE: [&str; 3] = [
     "Connecting with a third-party client may breach the terms of service of",
-    "the server you connect to. Kuluu does not patch or inject into any Square",
+    "the server you connect to. Arkanum does not patch or inject into any Square",
     "Enix program; any consequence to your account is yours alone.",
 ];
 
@@ -577,7 +577,7 @@ fn spawn_version_banner(panel: &mut ChildSpawnerCommands, version: &ServerVersio
                 BANNER_WARN_BORDER,
                 BANNER_WARN_TEXT,
                 format!(
-                    "This server recommends Kuluu {rec}; you are running Kuluu {}. Some features may not work.",
+                    "This server recommends Arkanum {rec}; you are running Arkanum {}. Some features may not work.",
                     version.current
                 ),
             )
@@ -588,7 +588,7 @@ fn spawn_version_banner(panel: &mut ChildSpawnerCommands, version: &ServerVersio
                 BANNER_BLOCK_BORDER,
                 BANNER_BLOCK_TEXT,
                 format!(
-                    "This server requires Kuluu {min}; you are running Kuluu {}. Update before logging in.",
+                    "This server requires Arkanum {min}; you are running Arkanum {}. Update before logging in.",
                     version.current
                 ),
             )

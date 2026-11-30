@@ -403,7 +403,7 @@ pub fn run(args: NativeRunArgs) -> Result<()> {
     app.insert_resource(kuluu_render::graphics::dlss::project_id());
     let mut plugins = DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
-            title: format!("kuluu — {server}"),
+            title: format!("Arkanum — {server}"),
             name: Some(app_icon::APP_ID.into()),
             resolution: resolution.into(),
             mode: window_mode,

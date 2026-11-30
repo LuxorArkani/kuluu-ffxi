@@ -126,7 +126,7 @@ mod tests {
     fn default_path_uses_player_facing_dir() {
         let path = PadBindsStore::default_path().unwrap();
         assert!(
-            path.ends_with("kuluu/gamepad.json"),
+            path.ends_with("arkanum/gamepad.json"),
             "got {}",
             path.display()
         );

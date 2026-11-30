@@ -458,7 +458,7 @@ fn build_setup_panel(panel: &mut ChildSpawnerCommands, form: &DatSetupForm, can_
 
     panel.spawn(title("Choose your FINAL FANTASY XI install"));
     panel.spawn(hint(
-        "Kuluu ships no game data. It reads geometry, textures, audio and names from a retail \
+        "Arkanum ships no game data. It reads geometry, textures, audio and names from a retail \
          FINAL FANTASY XI install you already own: pick one below, point at its folder, or get \
          Square Enix's official client.",
     ));

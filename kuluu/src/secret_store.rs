@@ -249,7 +249,7 @@ mod tests {
     fn default_path_is_beside_launcher_json() {
         let p = FileSecrets::default_path().expect("config dir resolves");
         assert!(
-            p.path().ends_with("kuluu/secrets.json"),
+            p.path().ends_with("arkanum/secrets.json"),
             "got {}",
             p.path().display()
         );

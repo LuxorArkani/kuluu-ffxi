@@ -29,6 +29,6 @@ mod tests {
     #[test]
     fn config_file_uses_player_facing_dir() {
         let p = config_file("launcher.json").unwrap();
-        assert!(p.ends_with("kuluu/launcher.json"), "got {}", p.display());
+        assert!(p.ends_with("arkanum/launcher.json"), "got {}", p.display());
     }
 }

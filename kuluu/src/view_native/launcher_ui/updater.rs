@@ -14,7 +14,7 @@ use super::common::{open_url, PANEL_BG};
 use super::RuntimeHandle;
 use crate::view_native::AppPhase;
 
-const API_URL: &str = "https://api.github.com/repos/jondwillis/kuluu-ffxi/releases/latest";
+const API_URL: &str = "https://api.github.com/repos/LuxorArkani/kuluu-ffxi/releases/latest";
 const RELEASE_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases/latest");
 const DOWNLOAD_BASE_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases/download");
 

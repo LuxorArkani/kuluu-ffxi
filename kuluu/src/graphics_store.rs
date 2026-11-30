@@ -303,7 +303,7 @@ mod tests {
     fn default_path_uses_player_facing_dir() {
         let path = GraphicsStore::default_path().unwrap();
         assert!(
-            path.ends_with("kuluu/graphics.json"),
+            path.ends_with("arkanum/graphics.json"),
             "got {}",
             path.display()
         );

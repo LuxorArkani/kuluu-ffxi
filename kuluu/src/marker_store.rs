@@ -270,7 +270,7 @@ mod tests {
     fn default_path_uses_player_facing_dir() {
         let path = MarkerStore::default_path().unwrap();
         assert!(
-            path.ends_with("kuluu/markers.json"),
+            path.ends_with("arkanum/markers.json"),
             "got {}",
             path.display()
         );

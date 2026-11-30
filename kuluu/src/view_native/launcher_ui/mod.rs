@@ -66,7 +66,7 @@ fn sync_window_title(
     let Ok(mut window) = windows.single_mut() else {
         return;
     };
-    let new_title = format!("kuluu - {}", server.display_label());
+    let new_title = format!("Arkanum - {}", server.display_label());
     if window.title != new_title {
         window.title = new_title;
     }
@@ -1212,7 +1212,7 @@ fn decide_initial_screen(
     if overrides.is_some() {
         return;
     }
-    let store = crate::launcher_store::load();
+    let mut store = crate::launcher_store::load();
     if let Some(prefill) = store.login_prefill() {
         form.user = prefill.account.username.clone();
         form.remember_password = prefill.account.remember_password;
@@ -1232,6 +1232,19 @@ fn decide_initial_screen(
             server_info.profile_name = Some(profile.name.clone());
         }
         server_form.selected = Some(prefill.account.server_name.clone());
+        return;
+    }
+
+    if store.servers.is_empty() {
+        let profile = crate::launcher_store::preset_server();
+        store.servers.push(profile.clone());
+        if let Err(e) = crate::launcher_store::save(&store) {
+            tracing::warn!(error = %e, "launcher_store: preset server save failed");
+        }
+        apply_server_profile(&mut commands, &profile);
+        server_info.server = profile.host.clone();
+        server_info.profile_name = Some(profile.name.clone());
+        server_form.selected = Some(profile.name);
         return;
     }
 

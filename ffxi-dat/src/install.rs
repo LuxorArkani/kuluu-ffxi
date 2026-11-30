@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use crate::archive::{DAT_PATH_ENV, INSTALL_SUBDIR};
 use crate::install_detect;
 
-pub const APP_DIR: &str = "kuluu";
+pub const APP_DIR: &str = "arkanum";
 pub const INSTALLS_DIR: &str = "installs";
 /// The registry's directory name before it became the only one; renamed to
 /// [`INSTALLS_DIR`] on first use.
