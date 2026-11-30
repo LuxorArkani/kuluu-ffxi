@@ -862,6 +862,13 @@ fn go_back(ret: &mut DatSetupReturn, next: &mut NextState<LauncherState>) {
     next.set(ret.0.take().unwrap_or(LauncherState::Login));
 }
 
+/// The zone geometry that a newly accepted install makes stale.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct ZoneReload<'w> {
+    cache: ResMut<'w, kuluu_render::dat_mzb::ZoneGeomCache>,
+    last_zone: ResMut<'w, kuluu_render::dat_mzb::LastAutoLoadedZone>,
+}
+
 /// The selection has to become the registry's default install, not just the
 /// launcher's saved path: cold starts and the lobby version stamp
 /// (lobby_client::client_version_code) resolve the registry default, so a
@@ -877,6 +884,7 @@ fn try_continue(
     ret: &mut DatSetupReturn,
     next: &mut NextState<LauncherState>,
     dirty: &mut DatSetupUiDirty,
+    zone: &mut ZoneReload,
 ) {
     let path = form.path.trim().to_string();
     if !is_valid(&path) {
@@ -910,6 +918,10 @@ fn try_continue(
     match ffxi_dat::DatRoot::from_env_or_default() {
         Ok(root) => {
             tracing::info!(root = %root.root().display(), "DAT gate: install accepted");
+            crate::overlay_store::apply_saved(&root);
+            crate::view_native::insert_dat_roots(commands, Some(std::sync::Arc::new(root)));
+            zone.cache.entries.clear();
+            zone.last_zone.file_id = None;
             commands.insert_resource(DatGateDone);
             go_back(ret, next);
         }
@@ -927,8 +939,16 @@ fn continue_observer(
     mut ret: ResMut<DatSetupReturn>,
     mut next: ResMut<NextState<LauncherState>>,
     mut dirty: ResMut<DatSetupUiDirty>,
+    mut zone: ZoneReload,
 ) {
-    try_continue(&mut form, &mut commands, &mut ret, &mut next, &mut dirty);
+    try_continue(
+        &mut form,
+        &mut commands,
+        &mut ret,
+        &mut next,
+        &mut dirty,
+        &mut zone,
+    );
 }
 
 pub(super) fn keyboard_input_system(
@@ -939,6 +959,7 @@ pub(super) fn keyboard_input_system(
     mut next: ResMut<NextState<LauncherState>>,
     mut dirty: ResMut<DatSetupUiDirty>,
     job: Option<Res<ClientJob>>,
+    mut zone: ZoneReload,
 ) {
     if job.is_some() {
         return;
@@ -949,7 +970,14 @@ pub(super) fn keyboard_input_system(
         }
         match ev.logical_key {
             Key::Enter => {
-                try_continue(&mut form, &mut commands, &mut ret, &mut next, &mut dirty);
+                try_continue(
+                    &mut form,
+                    &mut commands,
+                    &mut ret,
+                    &mut next,
+                    &mut dirty,
+                    &mut zone,
+                );
                 return;
             }
             Key::Escape if ret.0.is_some() => {
