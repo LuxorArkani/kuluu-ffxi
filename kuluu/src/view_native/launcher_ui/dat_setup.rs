@@ -53,6 +53,7 @@ pub(super) struct DatSetupForm {
     pub installs: Vec<Install>,
     pub download_name: String,
     pub download_region: String,
+    pub download_location: String,
     pub download_open: bool,
     prefilled: bool,
 }
@@ -65,6 +66,7 @@ impl Default for DatSetupForm {
             installs: Vec::new(),
             download_name: ffxi_client::DEFAULT_DOWNLOAD_NAME.to_string(),
             download_region: ffxi_client::DEFAULT_REGION.to_string(),
+            download_location: String::new(),
             download_open: false,
             prefilled: false,
         }
@@ -745,7 +747,54 @@ fn spawn_download_block(panel: &mut ChildSpawnerCommands, form: &DatSetupForm) {
             });
         }
     });
-    if let Some(dir) = ffxi_client::user_clients_dir() {
+    panel.spawn(h_row(8.0)).with_children(|r| {
+        r.spawn((
+            Node {
+                width: Val::Px(FIELD_LABEL_WIDTH),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            children![text("Location", BODY_SIZE, LABEL_COLOR)],
+        ));
+        r.spawn(field_slot()).with_children(|slot| {
+            slot.spawn(text_field(TextFieldProps {
+                initial: form.download_location.clone(),
+                placeholder: DEFAULT_LOCATION_PLACEHOLDER.to_string(),
+                submit_on_enter: false,
+                ..default()
+            }))
+            .with_children(|tf| {
+                tf.spawn(field_display());
+            })
+            .observe(
+                |ev: On<ValueChange<String>>, mut form: ResMut<DatSetupForm>| {
+                    form.download_location = ev.value.clone();
+                },
+            );
+        });
+        r.spawn(button_slot(BUTTON_WIDTH)).with_children(|s| {
+            s.spawn_empty()
+                .apply_scene(bsn! {
+                    @FeathersButton {
+                        @caption: bsn! {
+                            Text::new("Browse...")
+                            ThemedText
+                        },
+                    }
+                    Node { flex_grow: 1.0 }
+                    InheritableFont { font: {Handle::<Font>::default()} }
+                })
+                .observe(
+                    |_ev: On<Activate>,
+                     mut form: ResMut<DatSetupForm>,
+                     mut dirty: ResMut<DatSetupUiDirty>| {
+                        pick_download_location(&mut form);
+                        dirty.0 = true;
+                    },
+                );
+        });
+    });
+    if let Some(dir) = download_parent(form) {
         panel.spawn(clipped_text(
             format!("Lands in {}", dir.join(form.download_name.trim()).display()),
             FINE_SIZE,
@@ -813,16 +862,49 @@ fn start_download_observer(
              again."
         )));
     }
+    let location = chosen_location(&form);
+    if let Some(dir) = &location {
+        if let Err(e) = std::fs::create_dir_all(dir) {
+            form.feedback = Some(Err(format!(
+                "The location {} is not usable: {e}",
+                dir.display()
+            )));
+            dirty.0 = true;
+            return;
+        }
+    }
     client_job::start(
         &mut commands,
         JobKind::Setup(SetupOptions {
             name,
             region: form.download_region.clone(),
             update: true,
+            location,
         }),
     );
     form.download_open = false;
     dirty.0 = true;
+}
+
+const DEFAULT_LOCATION_PLACEHOLDER: &str = "Default location";
+
+/// The directory the player chose for the download; `None` is the registry.
+fn chosen_location(form: &DatSetupForm) -> Option<PathBuf> {
+    let chosen = form.download_location.trim();
+    (!chosen.is_empty()).then(|| PathBuf::from(chosen))
+}
+
+fn download_parent(form: &DatSetupForm) -> Option<PathBuf> {
+    chosen_location(form).or_else(ffxi_client::user_clients_dir)
+}
+
+fn pick_download_location(form: &mut DatSetupForm) {
+    let start_dir = chosen_location(form).or_else(super::common::home_dir_fallback);
+    if let Some(picked) =
+        super::common::pick_folder_blocking("Select where to put the game files".into(), start_dir)
+    {
+        form.download_location = picked.display().to_string();
+    }
 }
 
 fn pick_folder(form: &mut DatSetupForm) {

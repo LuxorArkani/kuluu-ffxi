@@ -276,6 +276,7 @@ pub fn use_install(spec: &str) -> Result<PathBuf, String> {
 pub fn download(
     name: &str,
     region: &str,
+    location: Option<&Path>,
     cancel: &ffxi_install::Cancel,
     report: &ffxi_install::Reporter,
 ) -> Result<PathBuf, String> {
@@ -284,7 +285,8 @@ pub fn download(
             "install name `{name}` must be [A-Za-z0-9_-]+ (it becomes a directory name)"
         ));
     }
-    let installs = user_clients_dir().ok_or("no user data directory on this system")?;
+    let registry = user_clients_dir().ok_or("no user data directory on this system")?;
+    let installs = location.map_or_else(|| registry.clone(), Path::to_path_buf);
     let target_root = installs.join(name);
     let installer_dir =
         kuluu_session::config_dir::cache_dir(INSTALLER_CACHE_DIR).map_err(|e| e.to_string())?;
@@ -302,7 +304,10 @@ pub fn download(
             install_detect::VTABLE_MARKER
         ));
     }
-    Ok(root)
+    if installs == registry {
+        return Ok(root);
+    }
+    install::link(name, &root, false).map_err(|e| e.to_string())
 }
 
 /// A known non-retail build (a private server's pinned client) is refused the
@@ -346,6 +351,9 @@ pub struct SetupOptions {
     pub name: String,
     pub region: String,
     pub update: bool,
+    /// The directory that receives the download; `None` is the registry. An
+    /// install outside the registry is registered by link.
+    pub location: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -367,7 +375,16 @@ pub fn setup(
 ) -> Result<SetupOutcome, String> {
     let (root, reused) = match named(&opts.name) {
         Some(root) => (root, true),
-        None => (download(&opts.name, &opts.region, cancel, report)?, false),
+        None => (
+            download(
+                &opts.name,
+                &opts.region,
+                opts.location.as_deref(),
+                cancel,
+                report,
+            )?,
+            false,
+        ),
     };
     let update = if opts.update {
         Some(update(&root, false, cancel, report)?)
@@ -501,6 +518,9 @@ pub mod cli {
             /// Do not make it the default.
             #[arg(long)]
             no_use: bool,
+            /// Put the download in this directory in place of the registry.
+            #[arg(long)]
+            location: Option<PathBuf>,
         },
         /// Patch an install (by name or path) to the current retail version.
         Update {
@@ -540,12 +560,14 @@ pub mod cli {
                 yes,
                 no_update,
                 no_use,
+                location,
             } => get_cli(
                 name.as_deref(),
                 region.as_deref(),
                 *yes,
                 *no_update,
                 *no_use,
+                location.clone(),
             ),
             Action::Update {
                 install,
@@ -694,6 +716,7 @@ pub mod cli {
         yes: bool,
         no_update: bool,
         no_use: bool,
+        location: Option<PathBuf>,
     ) -> Result<(), String> {
         let name = match name {
             Some(n) => n.to_string(),
@@ -713,7 +736,10 @@ pub mod cli {
             (None, None) => ask("Region (us|eu)", DEFAULT_REGION)?,
         };
         ffxi_install::region(&region)?;
-        let installs = user_clients_dir().ok_or("no user data directory on this system")?;
+        let installs = match &location {
+            Some(dir) => dir.clone(),
+            None => user_clients_dir().ok_or("no user data directory on this system")?,
+        };
         match &existing {
             Some(root) => println!(
                 "Reusing the install already named `{name}`:\n  {}\n  {}",
@@ -737,6 +763,7 @@ pub mod cli {
             name: name.clone(),
             region,
             update: !no_update,
+            location,
         };
         let cancel = ffxi_install::Cancel::default();
         let outcome = setup(&opts, &cancel, &ffxi_install::report::print_progress)?;
