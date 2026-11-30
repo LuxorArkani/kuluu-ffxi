@@ -76,6 +76,107 @@ pub fn root_other_page_cursor(cursor: usize) -> usize {
     }
 }
 
+static ROOT_GROUPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Selects the grouped Root panel (`hud::command_menu`) in place of the paged pane. A process
+/// flag, because the menu key handler and the panes read it and neither has a spare parameter.
+pub fn set_root_grouped(on: bool) {
+    ROOT_GROUPED.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn root_grouped() -> bool {
+    ROOT_GROUPED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// One column of the grouped Root panel.
+pub struct RootGroup {
+    pub header: &'static str,
+    pub labels: &'static [&'static str],
+}
+
+/// The grouped panel's columns. A label that this build does not list in `ROOT_ENTRIES` is left
+/// out when the panel is made.
+pub const ROOT_GROUPS: &[RootGroup] = &[
+    RootGroup {
+        header: "Character",
+        labels: &[
+            "Status",
+            "Equipment",
+            "Items",
+            "Key Items",
+            "Magic",
+            "Abilities",
+        ],
+    },
+    RootGroup {
+        header: "Social",
+        labels: &["Party", "Search", ROOT_COMMUNICATION],
+    },
+    RootGroup {
+        header: "World",
+        labels: &["Map", ROOT_CURRENT_TIME],
+    },
+    RootGroup {
+        header: "System",
+        labels: &[
+            "Config",
+            "Graphics",
+            "Macros",
+            "Debug",
+            ROOT_LOG_OUT,
+            ROOT_SHUT_DOWN,
+        ],
+    },
+];
+
+pub fn root_index(label: &str) -> Option<usize> {
+    ROOT_ENTRIES.iter().position(|entry| *entry == label)
+}
+
+/// Whether a Root entry does something. The others are shown, but they are not built yet.
+pub fn root_entry_built(label: &str) -> bool {
+    root_child_kind(label).is_some()
+        || matches!(
+            label,
+            "Map" | ROOT_LOG_OUT | ROOT_SHUT_DOWN | ROOT_CURRENT_TIME
+        )
+}
+
+fn root_group_columns() -> Vec<Vec<usize>> {
+    ROOT_GROUPS
+        .iter()
+        .map(|group| group.labels.iter().filter_map(|l| root_index(l)).collect())
+        .filter(|column: &Vec<usize>| !column.is_empty())
+        .collect()
+}
+
+/// The Root cursor after one arrow press on the grouped panel: `dy` moves in the column and wraps,
+/// `dx` moves to the next column and keeps the row where that column has one.
+pub fn root_group_move(cursor: usize, dx: i32, dy: i32) -> usize {
+    let columns = root_group_columns();
+    let Some((col, row)) = columns
+        .iter()
+        .enumerate()
+        .find_map(|(c, column)| column.iter().position(|&i| i == cursor).map(|r| (c, r)))
+    else {
+        return columns
+            .first()
+            .and_then(|c| c.first())
+            .copied()
+            .unwrap_or(0);
+    };
+    let wrap =
+        |at: usize, step: i32, len: usize| (at as i32 + step).rem_euclid(len as i32) as usize;
+    let col = wrap(col, dx, columns.len());
+    let column = &columns[col];
+    let row = if dx == 0 {
+        wrap(row, dy, column.len())
+    } else {
+        row.min(column.len() - 1)
+    };
+    column[row]
+}
+
 /// The Root command list, for callers that enumerate the top-level entries
 /// (e.g. the drill parity guard) without matching each label.
 pub fn root_entries() -> &'static [&'static str] {
@@ -1293,7 +1394,7 @@ pub fn update_main_menu(
     };
     // The Equipment / Items screens render their own framed multi-panel layout;
     // suppress the generic two-pane while one is on top.
-    if renders_bespoke_screen(top_kind) {
+    if renders_bespoke_screen(top_kind) || (top_kind == MenuKind::Root && root_grouped()) {
         hide(&mut node);
         return;
     }

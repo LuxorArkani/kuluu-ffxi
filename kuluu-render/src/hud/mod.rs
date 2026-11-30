@@ -6,6 +6,7 @@ pub mod cast_bar;
 pub mod chat_input;
 pub mod chat_panel;
 pub mod check_view;
+pub mod command_menu;
 pub mod compass;
 #[cfg(feature = "enhanced-death-countdown")]
 pub mod death_countdown;
@@ -410,6 +411,15 @@ impl Plugin for HudPlugin {
             Update,
             menu::refresh_dynamic_menu_rows.before(menu::update_main_menu),
         );
+        app.add_systems(
+            Update,
+            (
+                command_menu::command_menu_hover_system,
+                command_menu::command_menu_click_system,
+                command_menu::update_command_menu,
+            )
+                .chain(),
+        );
 
         app.add_systems(
             Update,
@@ -556,6 +566,7 @@ impl Plugin for HudPlugin {
 /// tuple above sits at that limit, so the remaining spawners go in separate
 /// calls.
 pub fn add_hud_spawners<L: bevy::ecs::schedule::ScheduleLabel + Clone>(app: &mut App, schedule: L) {
+    app.add_systems(schedule.clone(), command_menu::spawn_command_menu);
     app.add_systems(
         schedule.clone(),
         (

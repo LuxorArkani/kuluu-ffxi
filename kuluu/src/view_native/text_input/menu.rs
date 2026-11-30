@@ -665,7 +665,7 @@ pub(super) fn handle_menu_key(
     // input system chained just before this one) also arrives here on the same
     // frame; absorb it once so it doesn't immediately flip Root to page 2
     // (kuluu-bi1s.2). Clear the one-shot flag on the first menu key regardless.
-    if stack.take_absorb_open_minus() && key_code == KeyCode::Minus {
+    if stack.take_absorb_open_minus() && matches!(key_code, KeyCode::Minus | KeyCode::Escape) {
         return None;
     }
 
@@ -696,6 +696,29 @@ pub(super) fn handle_menu_key(
     // Menu context (not text input), so reading the raw keycode is correct.
     // "-" flips the Command menu's two pages (retail HorizonXI); single-list
     // submenus have no pages, and the Map screen handles "-" in its own path.
+    if kind == MenuKind::Root && kuluu_render::hud::menu::root_grouped() {
+        // The grouped panel has no pages: the open key closes it, and the arrows move in its grid.
+        if key_code == KeyCode::Minus {
+            return Some(InputMode::World);
+        }
+        let step = if bindings.matches_logical(Action::NavLeft, key) {
+            Some((-1, 0))
+        } else if bindings.matches_logical(Action::NavRight, key) {
+            Some((1, 0))
+        } else if bindings.matches_logical(Action::NavUp, key) {
+            Some((0, -1))
+        } else if bindings.matches_logical(Action::NavDown, key) {
+            Some((0, 1))
+        } else {
+            None
+        };
+        if let Some((dx, dy)) = step {
+            let level = stack.current_mut()?;
+            level.cursor = kuluu_render::hud::menu::root_group_move(cursor, dx, dy);
+            return None;
+        }
+    }
+
     if key_code == KeyCode::Minus {
         if kind == MenuKind::Root {
             if let Some(level) = stack.current_mut() {

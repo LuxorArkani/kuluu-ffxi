@@ -690,6 +690,11 @@ pub fn handle_input_system(
     let target_pinned = kuluu_render::suppresses_retarget(engaged, lock_on);
 
     if !target_pinned && just(Action::ClearTarget) {
+        // With no target to clear, the key opens the grouped command panel.
+        if target.id.is_none() && kuluu_render::hud::menu::root_grouped() {
+            *mode = InputMode::Menu(MenuStack::root());
+            return;
+        }
         target.id = None;
     }
 
