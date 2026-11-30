@@ -81,7 +81,11 @@ const HORIZONXI_KNOWN_CLIENT: &str = "horizonxi-2023";
 pub const LOCALHOST: &str = "127.0.0.1";
 
 const PRESET_SERVER_NAME: &str = "Arkanum";
-const PRESET_SERVER_HOST: &str = LOCALHOST;
+/// A build sets `ARKANUM_PRESET_HOST` to select the server address it ships with.
+const PRESET_SERVER_HOST: &str = match option_env!("ARKANUM_PRESET_HOST") {
+    Some(host) => host,
+    None => LOCALHOST,
+};
 
 /// The server a first start selects, so a new player does not add one by hand.
 pub fn preset_server() -> ServerProfile {
