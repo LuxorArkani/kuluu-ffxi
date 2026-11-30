@@ -37,6 +37,57 @@ Correct warnings before sending or saving prose, while preserving exact text and
 The hooks repeat these rules; they do not certify dictionary or grammar compliance.
 Harnesses without hooks must follow this section directly.
 
+## Fork policy: Enhanced first
+
+This repository is a fork of Kuluu. Its goal is a modern, mouse-first interface.
+This section takes precedence over each later section that conflicts with it.
+The later sections stay as upstream wrote them, to keep merges from upstream easy.
+
+### Default experience
+
+- The modern interface is the default experience of this fork.
+- An Enhanced feature can be on by default, in development builds and in release builds.
+- Retail parity is not a requirement for interface work.
+  Interface work includes the HUD, menus, windows, the camera, and input.
+- Do not remove a retail behavior only because it is retail. Replace it when the new interface needs that.
+
+### Rules that stay
+
+- The `ffxi-*` crates contain only game facts, file formats, and protocol facts.
+  Put all Enhanced behavior and all new interface work in the `kuluu-*` crates.
+- The rules for the LSB boundary and for the build-time vendor scrape do not change.
+- Retail grounding is necessary when a change touches an `ffxi-*` crate or makes a claim about retail behavior.
+  It is not necessary for new interface work in the `kuluu-*` crates.
+- Rendered evidence is necessary for all interface work.
+  Build the client, drive the changed view, capture it, and inspect the capture.
+
+### Feature tiers
+
+Each new feature is in one of two tiers.
+
+- **Client-only.** The feature uses only data that a stock LandSandBoat server sends.
+  It sends only packets that the retail client sends. It operates on all compatible servers.
+- **Server-assisted.** The feature needs data, packets, or game rules that a stock server does not supply.
+  It operates only on a server that supports it.
+
+Obey these rules:
+
+- Make a feature client-only when that is possible.
+- State the tier of each new feature in the commit message.
+- Enable a server-assisted feature only after the server announces support for it.
+- When the server does not announce support, hide the feature. The client must continue to operate correctly.
+- Do not change the meaning of a packet that a stock server sends or receives.
+  Add new data through an extension that a stock server ignores.
+- Design the capability handshake before you add the first server-assisted feature.
+  The handshake is the procedure by which the server announces the features that it supports.
+  Do not add a server-assisted feature before the handshake design is complete.
+- Do not edit `vendor/server`. It is the build-time pin of the upstream server.
+
+### Corrections for upstream
+
+Keep a correction that is also valid for upstream Kuluu in its own commit.
+Do not mix it with fork-only work. Then a pull request can send it to upstream.
+
 ## What this is
 
 Kuluu is a faithful, open-source FINAL FANTASY XI **client** rebuilt in Rust + Bevy. It speaks the FFXI wire protocol to community-run private servers (LandSandBoat / Phoenix), **not** retail. It is **not a server**, and it **ships no game assets** — geometry/textures/audio/animation come from a user-provided retail install read at runtime (the registry's `default` install, or `FFXI_DAT_PATH`). Tables derived from LSB/POLUtils are baked in as compile-time constants, never as game content.
