@@ -251,6 +251,10 @@ pub struct DragTrack {
     pub held_secs: f32,
 }
 
+/// A HUD element owns the held primary button, so the drag does not turn the camera.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct HudDragCapture(pub bool);
+
 #[derive(Resource, Debug, Default, Clone, Copy)]
 pub struct CursorLockRequest {
     pub locked: bool,
@@ -464,6 +468,7 @@ pub fn mouse_camera_system(
     time: Res<Time>,
     scheme: Res<MouseScheme>,
     look: Res<MouseLook>,
+    hud_capture: Option<Res<HudDragCapture>>,
     mut chase: ResMut<ChaseCamera>,
 
     mut prev_drag: Local<bool>,
@@ -475,7 +480,9 @@ pub fn mouse_camera_system(
     // (`call 0x125170` at RVA 0x1253A6) and the left-button chain last (RVA 0x1253AD), so the byte
     // ends up reading 4: kuluu checks left first. Addresses are `FFXiMain.dll retail-2026-09`. The
     // minimap pan claims the same cursor by clearing `cursor_pos` on the frames it owns.
-    let drag = if pointer.left_dragged {
+    let drag = if hud_capture.is_some_and(|capture| capture.0) {
+        None
+    } else if pointer.left_dragged {
         Some((pointer.left_track.press_pos, LEFT_DRAG_SATURATION_FRACTION))
     } else if pointer.right_dragged {
         Some((pointer.right_track.press_pos, DRAG_SATURATION_FRACTION))

@@ -54,8 +54,13 @@ impl Plugin for CursorPlugin {
     }
 }
 
-fn rotate_writer_system(pointer: Res<MousePointer>, mut req: ResMut<CursorRequests>) {
-    req.rotate = (pointer.left && pointer.left_dragged) || (pointer.right && pointer.right_dragged);
+fn rotate_writer_system(
+    pointer: Res<MousePointer>,
+    hud_capture: Option<Res<crate::mouse::HudDragCapture>>,
+    mut req: ResMut<CursorRequests>,
+) {
+    req.rotate = !hud_capture.is_some_and(|capture| capture.0)
+        && ((pointer.left && pointer.left_dragged) || (pointer.right && pointer.right_dragged));
 }
 
 fn entity_hover_writer_system(hovered: Res<HoveredEntity>, mut req: ResMut<CursorRequests>) {

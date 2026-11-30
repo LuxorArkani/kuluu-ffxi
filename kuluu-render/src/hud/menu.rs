@@ -833,6 +833,17 @@ fn text_nowrap() -> TextLayout {
 pub struct MainMenuPane;
 
 pub fn spawn_main_menu(mut commands: Commands) {
+    if root_grouped() {
+        // With the grouped Root panel, a list page is a window: it opens in the centre and moves.
+        commands
+            .spawn((
+                crate::components::InGameEntity,
+                MainMenu,
+                crate::hud::window::centring_container(),
+            ))
+            .with_children(spawn_pane_column);
+        return;
+    }
     commands
         .spawn((
             crate::components::InGameEntity,
@@ -851,30 +862,58 @@ pub fn spawn_main_menu(mut commands: Commands) {
 fn spawn_pane_column(parent: &mut ChildSpawnerCommands) {
     let (mut node, bg, border) = style::window_frame();
     node.width = Val::Px(MENU_PANE_WIDTH);
-    parent
-        .spawn((MainMenuPane, node, bg, border))
-        .with_children(|c| {
+    let windowed = root_grouped();
+    let mut pane = parent.spawn((MainMenuPane, node, bg, border));
+    if windowed {
+        pane.insert(crate::hud::window::HudWindow::default());
+    }
+    pane.with_children(|c| {
+        let title = (
+            MainMenuTitle,
+            Text::new(""),
+            text_nowrap(),
+            style::text_font(14.0),
+            TextColor(theme::TITLE),
+        );
+        if windowed {
+            crate::hud::window::spawn_title_bar(c, title);
+        } else {
+            c.spawn(title);
+        }
+
+        for slot in 0..MAX_ENTRY_COUNT {
             c.spawn((
-                MainMenuTitle,
+                MainMenuRow { slot },
+                Button,
+                Hovered::default(),
                 Text::new(""),
                 text_nowrap(),
                 style::text_font(14.0),
-                TextColor(theme::TITLE),
+                TextColor(theme::TEXT),
+                BackgroundColor(Color::NONE),
             ));
+        }
+    });
+}
 
-            for slot in 0..MAX_ENTRY_COUNT {
-                c.spawn((
-                    MainMenuRow { slot },
-                    Button,
-                    Hovered::default(),
-                    Text::new(""),
-                    text_nowrap(),
-                    style::text_font(14.0),
-                    TextColor(theme::TEXT),
-                    BackgroundColor(Color::NONE),
-                ));
-            }
-        });
+/// The close button of the list window steps back one menu level, as the cancel key does.
+pub fn menu_window_close_system(
+    mut requests: MessageReader<crate::hud::window::HudWindowCloseRequested>,
+    panes: Query<(), With<MainMenuPane>>,
+    mut mode: ResMut<InputMode>,
+) {
+    if !requests
+        .read()
+        .any(|request| panes.contains(request.window))
+    {
+        return;
+    }
+    let InputMode::Menu(stack) = &mut *mode else {
+        return;
+    };
+    if !stack.pop() {
+        *mode = InputMode::World;
+    }
 }
 
 pub fn refresh_dynamic_menu_rows(

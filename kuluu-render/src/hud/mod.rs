@@ -52,6 +52,7 @@ pub mod trade;
 pub mod treasure_pool;
 pub mod vana_clock;
 pub mod weather_icon;
+pub mod window;
 pub mod zone_flash;
 
 use bevy::picking::{events::PointerPress, pointer::PointerButton};
@@ -342,6 +343,19 @@ impl Plugin for HudPlugin {
         app.add_message::<logout_countdown::LogoutRequested>();
 
         app.add_message::<menu::MenuRowActivated>();
+        app.add_message::<window::HudWindowCloseRequested>();
+        app.init_resource::<window::HudWindowStack>();
+        app.init_resource::<crate::mouse::HudDragCapture>();
+        app.add_systems(
+            Update,
+            (
+                window::hud_drag_capture_release_system,
+                window::hud_window_press_system,
+                window::hud_window_drag_system,
+                menu::menu_window_close_system,
+            )
+                .chain(),
+        );
         app.add_message::<item_detail::InventorySortRequested>();
         app.add_message::<dialog::DialogChoiceActivated>();
         app.add_message::<quick_action::QuickActionActivated>();
