@@ -459,6 +459,7 @@ pub enum GraphicsField {
     ChatWidth,
     ChatHeight,
     ChatOpacity,
+    ChatTimestamps,
     ChatLayout,
     DebugChat,
     Fullscreen,
@@ -528,6 +529,7 @@ impl GraphicsField {
             GraphicsField::ChatWidth => "Chat Width",
             GraphicsField::ChatHeight => "Chat Height",
             GraphicsField::ChatOpacity => "Chat Background",
+            GraphicsField::ChatTimestamps => "Chat Timestamps",
             GraphicsField::ChatLayout => "Chat Layout",
             GraphicsField::DebugChat => "Debug Chat",
             GraphicsField::Fullscreen => "Fullscreen",
@@ -644,6 +646,8 @@ pub struct ChatWindowSettings {
     pub width_px: f32,
     pub height_px: f32,
     pub opacity: f32,
+    /// Each line starts with the time it came, as hours and minutes.
+    pub timestamps: bool,
 }
 
 impl Default for ChatWindowSettings {
@@ -653,26 +657,33 @@ impl Default for ChatWindowSettings {
             width_px: 480.0,
             height_px: 200.0,
             opacity: 0.75,
+            timestamps: false,
         }
     }
 }
 
 impl ChatWindowSettings {
-    /// A value from a settings file, held to the range of the menu.
+    /// The sizes that a drag of the window edge can give.
+    pub const WIDTH_RANGE_PX: (f32, f32) = (280.0, 1000.0);
+    pub const HEIGHT_RANGE_PX: (f32, f32) = (80.0, 480.0);
+
+    /// A value from a settings file or from a drag, held to its range.
     pub fn clamped(self) -> Self {
-        let within = |value: f32, slots: &[f32], fallback: f32| {
+        let within = |value: f32, (low, high): (f32, f32), fallback: f32| {
             if value.is_finite() {
-                value.clamp(slots[0], slots[slots.len() - 1])
+                value.clamp(low, high)
             } else {
                 fallback
             }
         };
+        let ends = |slots: &[f32]| (slots[0], slots[slots.len() - 1]);
         let default = Self::default();
         Self {
-            font_px: within(self.font_px, CHAT_FONT_SLOTS, default.font_px),
-            width_px: within(self.width_px, CHAT_WIDTH_SLOTS, default.width_px),
-            height_px: within(self.height_px, CHAT_HEIGHT_SLOTS, default.height_px),
-            opacity: within(self.opacity, CHAT_OPACITY_SLOTS, default.opacity),
+            font_px: within(self.font_px, ends(CHAT_FONT_SLOTS), default.font_px),
+            width_px: within(self.width_px, Self::WIDTH_RANGE_PX, default.width_px),
+            height_px: within(self.height_px, Self::HEIGHT_RANGE_PX, default.height_px),
+            opacity: within(self.opacity, ends(CHAT_OPACITY_SLOTS), default.opacity),
+            timestamps: self.timestamps,
         }
     }
 }
@@ -1460,6 +1471,7 @@ impl GraphicsSettings {
             GraphicsField::ChatWidth => format!("{:.0} px", self.chat_window.width_px),
             GraphicsField::ChatHeight => format!("{:.0} px", self.chat_window.height_px),
             GraphicsField::ChatOpacity => format!("{:.0}%", self.chat_window.opacity * 100.0),
+            GraphicsField::ChatTimestamps => self.toggle_label(field, self.chat_window.timestamps),
             GraphicsField::ChatLayout => self.chat_layout.label(),
             GraphicsField::DebugChat => self.toggle_label(field, self.debug_chat),
 
@@ -1712,11 +1724,16 @@ impl GraphicsSettings {
             }
             GraphicsField::ChatWidth => {
                 self.chat_window.width_px =
-                    cycle_slot_f32(self.chat_window.width_px, CHAT_WIDTH_SLOTS, delta);
+                    step_from_nearest_f32(self.chat_window.width_px, CHAT_WIDTH_SLOTS, delta);
             }
             GraphicsField::ChatHeight => {
                 self.chat_window.height_px =
-                    cycle_slot_f32(self.chat_window.height_px, CHAT_HEIGHT_SLOTS, delta);
+                    step_from_nearest_f32(self.chat_window.height_px, CHAT_HEIGHT_SLOTS, delta);
+            }
+            GraphicsField::ChatTimestamps => {
+                if delta != 0 {
+                    self.chat_window.timestamps = !self.chat_window.timestamps;
+                }
             }
             GraphicsField::ChatOpacity => {
                 self.chat_window.opacity =
@@ -2135,6 +2152,7 @@ pub const CONFIG_SECTIONS: &[GraphicsSection] = &[
             GraphicsField::ChatWidth,
             GraphicsField::ChatHeight,
             GraphicsField::ChatOpacity,
+            GraphicsField::ChatTimestamps,
         ],
     },
     GraphicsSection {
@@ -2309,6 +2327,21 @@ fn cycle_slot_f32(current: f32, slots: &[f32], delta: i32) -> f32 {
         .position(|x| (x - current).abs() < 1e-3)
         .unwrap_or(0) as i32;
     let next = (i + delta).rem_euclid(n);
+    slots[next as usize]
+}
+
+/// The slot `delta` steps away from the slot nearest to `current`. A drag of the chat window edge
+/// gives a size that is between two slots.
+fn step_from_nearest_f32(current: f32, slots: &[f32], delta: i32) -> f32 {
+    let Some(nearest) = slots
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| (*a - current).abs().total_cmp(&(*b - current).abs()))
+        .map(|(index, _)| index as i32)
+    else {
+        return current;
+    };
+    let next = (nearest + delta).rem_euclid(slots.len() as i32);
     slots[next as usize]
 }
 

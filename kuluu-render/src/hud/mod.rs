@@ -369,7 +369,13 @@ impl Plugin for HudPlugin {
         );
         app.add_systems(
             Update,
-            chat_panel::apply_chat_window_settings.after(chat_panel::update_chat_panel),
+            (
+                chat_panel::chat_window_tab_system
+                    .after(chat_panel::chat_tab_click_system)
+                    .after(chat_panel::chat_auto_switch_and_unread_system),
+                chat_panel::chat_window_resize_system.after(window::hud_window_drag_system),
+                chat_panel::apply_chat_window_settings.after(chat_panel::update_chat_panel),
+            ),
         );
         app.init_resource::<action_bar::ActionBar>();
         app.init_resource::<action_bar::ActionBarPicker>();

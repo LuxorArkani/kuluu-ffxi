@@ -354,9 +354,10 @@ pub fn spawn_chat_window(mut commands: Commands) {
                                 TextColor(palette::HEADING),
                                 Pickable::IGNORE,
                             ));
-                            spawn_chat_tab_bar_as_child(header);
+                            spawn_window_tabs(header);
                         });
                     spawn_chat_panels_as_children(window);
+                    spawn_resize_handles(window);
                     window
                         .spawn((
                             crate::hud::chat_input::ChatInputBar,
@@ -382,6 +383,261 @@ pub fn spawn_chat_window(mut commands: Commands) {
                         });
                 });
         });
+}
+
+/// The tab of the chat window that shows each line in one log.
+#[derive(Component)]
+pub struct ChatAllTab;
+
+const ALL_TAB_LABEL: &str = "All";
+const BATTLE_TAB_LABEL: &str = "Combat";
+
+/// The tabs of the chat window: one log with each line, then one log for each kind of line.
+fn spawn_window_tabs(header: &mut ChildSpawnerCommands) {
+    header
+        .spawn((
+            ChatTabBar,
+            Node {
+                flex_direction: FlexDirection::Row,
+                column_gap: Val::Px(2.0),
+                ..default()
+            },
+        ))
+        .with_children(|tabs| {
+            tabs.spawn((
+                Button,
+                Hovered::default(),
+                ChatAllTab,
+                Node {
+                    padding: UiRect::axes(Val::Px(8.0), Val::Px(2.0)),
+                    border: UiRect::all(Val::Px(1.0)),
+                    ..default()
+                },
+                BackgroundColor(theme::FRAME_BG),
+                BorderColor::all(theme::FRAME_EDGE),
+            ))
+            .with_children(|button| {
+                button.spawn((
+                    ChatTabButtonLabel,
+                    Text::new(ALL_TAB_LABEL),
+                    style::text_font(12.0),
+                    TextColor(theme::MUTED),
+                ));
+            });
+            for kind in ChatKind::TAB_ORDER {
+                let label = match kind {
+                    ChatKind::Battle => BATTLE_TAB_LABEL,
+                    kind => kind.tab_label(),
+                };
+                spawn_tab_button(tabs, kind, label, false);
+            }
+        });
+}
+
+/// With the chat window, a tab selects the layout: the All tab is the unified log, and each other
+/// tab is the tabbed layout with that log in front.
+pub fn chat_window_tab_system(
+    mut presses: MessageReader<PointerPress>,
+    parents: Query<&ChildOf>,
+    all_tabs: Query<(), With<ChatAllTab>>,
+    kind_tabs: Query<&ChatTabButton>,
+    mut graphics: ResMut<GraphicsSettings>,
+    mut active: ResMut<ActiveChatTab>,
+    mut all_look: Query<(&mut BorderColor, &Children), With<ChatAllTab>>,
+    mut labels: Query<&mut TextColor, With<ChatTabButtonLabel>>,
+) {
+    if !crate::hud::menu::root_grouped() {
+        return;
+    }
+    for press in presses.read() {
+        if press.button != PointerButton::Primary {
+            continue;
+        }
+        let mut chain = std::iter::once(press.entity).chain(parents.iter_ancestors(press.entity));
+        let want = chain.find_map(|e| {
+            if all_tabs.contains(e) {
+                Some((ChatLayout::Unified, ChatKind::Social))
+            } else {
+                kind_tabs
+                    .get(e)
+                    .ok()
+                    .map(|tab| (ChatLayout::Tabbed, tab.kind))
+            }
+        });
+        if let Some((layout, kind)) = want {
+            if graphics.chat_layout != layout {
+                graphics.chat_layout = layout;
+            }
+            if active.0 != kind {
+                active.0 = kind;
+            }
+        }
+    }
+    let unified = graphics.chat_layout == ChatLayout::Unified;
+    let (edge, text) = if unified {
+        (theme::CURSOR, theme::CURSOR)
+    } else {
+        (theme::FRAME_EDGE, theme::MUTED)
+    };
+    for (mut border, children) in &mut all_look {
+        if border.left != edge {
+            *border = BorderColor::all(edge);
+        }
+        for child in children.iter() {
+            if let Ok(mut colour) = labels.get_mut(child) {
+                if colour.0 != text {
+                    colour.0 = text;
+                }
+            }
+        }
+    }
+}
+
+/// A part of the chat window that changes its size when the player drags it.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct ChatResizeHandle {
+    width: bool,
+    height: bool,
+}
+
+const RESIZE_EDGE_PX: f32 = 6.0;
+const RESIZE_CORNER_PX: f32 = 14.0;
+const RESIZE_CORNER_COLOR: Color = Color::srgba(0.710, 0.639, 0.478, 0.55);
+
+fn spawn_resize_handles(window: &mut ChildSpawnerCommands) {
+    window.spawn((
+        ChatResizeHandle {
+            width: true,
+            height: false,
+        },
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(0.0),
+            right: Val::Px(0.0),
+            bottom: Val::Px(RESIZE_CORNER_PX),
+            width: Val::Px(RESIZE_EDGE_PX),
+            ..default()
+        },
+    ));
+    window.spawn((
+        ChatResizeHandle {
+            width: false,
+            height: true,
+        },
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(0.0),
+            right: Val::Px(RESIZE_CORNER_PX),
+            bottom: Val::Px(0.0),
+            height: Val::Px(RESIZE_EDGE_PX),
+            ..default()
+        },
+    ));
+    window.spawn((
+        ChatResizeHandle {
+            width: true,
+            height: true,
+        },
+        Node {
+            position_type: PositionType::Absolute,
+            right: Val::Px(0.0),
+            bottom: Val::Px(0.0),
+            width: Val::Px(RESIZE_CORNER_PX),
+            height: Val::Px(RESIZE_CORNER_PX),
+            border_radius: BorderRadius::top_left(Val::Px(RESIZE_CORNER_PX)),
+            ..default()
+        },
+        BackgroundColor(RESIZE_CORNER_COLOR),
+    ));
+}
+
+/// The size and the place of the chat window when a drag of a handle started.
+#[derive(Debug, Clone, Copy)]
+pub struct ChatResizeStart {
+    width_px: f32,
+    height_px: f32,
+    offset: Vec2,
+}
+
+/// A drag of the right edge changes the width. A drag of the bottom edge changes the height. The
+/// corner changes the two. The window is fixed at its bottom, so a height change also moves the
+/// window by the same distance: the top of the window stays where it is.
+///
+/// The settings file is written when the drag ends, not on each frame of the drag.
+pub fn chat_window_resize_system(
+    mut starts: MessageReader<bevy::picking::events::PointerDragStart>,
+    mut drags: MessageReader<bevy::picking::events::PointerDrag>,
+    mut ends: MessageReader<bevy::picking::events::PointerDragEnd>,
+    handles: Query<&ChatResizeHandle>,
+    mut windows: Query<(&mut crate::hud::window::HudWindow, &mut Node), With<ChatWindow>>,
+    mut graphics: ResMut<GraphicsSettings>,
+    ui_scale: Option<Res<UiScale>>,
+    mut start: Local<Option<ChatResizeStart>>,
+) {
+    use crate::graphics_settings::ChatWindowSettings;
+    let Ok((mut window, mut node)) = windows.single_mut() else {
+        return;
+    };
+    let scale = ui_scale.map_or(1.0, |s| s.0).max(f32::EPSILON);
+    for begun in starts.read() {
+        if begun.button == PointerButton::Primary && handles.contains(begun.entity) {
+            let chat = graphics.chat_window;
+            *start = Some(ChatResizeStart {
+                width_px: chat.width_px,
+                height_px: chat.height_px,
+                offset: window.offset,
+            });
+        }
+    }
+    for drag in drags.read() {
+        let (Ok(handle), Some(from)) = (handles.get(drag.entity), *start) else {
+            continue;
+        };
+        if drag.button != PointerButton::Primary {
+            continue;
+        }
+        let moved = drag.distance / scale;
+        let mut chat = graphics.chat_window;
+        if handle.width {
+            let (low, high) = ChatWindowSettings::WIDTH_RANGE_PX;
+            chat.width_px = (from.width_px + moved.x).clamp(low, high);
+        }
+        if handle.height {
+            let (low, high) = ChatWindowSettings::HEIGHT_RANGE_PX;
+            chat.height_px = (from.height_px + moved.y).clamp(low, high);
+            let offset = Vec2::new(
+                from.offset.x,
+                from.offset.y + chat.height_px - from.height_px,
+            );
+            if window.offset != offset {
+                window.move_to(offset);
+                node.top = Val::Px(offset.y);
+            }
+        }
+        if graphics.chat_window != chat {
+            graphics.bypass_change_detection().chat_window = chat;
+        }
+    }
+    for ended in ends.read() {
+        if handles.contains(ended.entity) && start.take().is_some() {
+            graphics.set_changed();
+        }
+    }
+}
+
+const TIMESTAMP_FORMAT: &str = "%H:%M";
+const TIMESTAMP_COLOR: Color = Color::srgb(0.604, 0.616, 0.651);
+
+/// The time of a chat line in the time zone of the player, between brackets.
+fn timestamp_text<Tz: chrono::TimeZone>(tz: &Tz, unix_secs: u32) -> Option<String>
+where
+    Tz::Offset: std::fmt::Display,
+{
+    if unix_secs == 0 {
+        return None;
+    }
+    let at = tz.timestamp_opt(i64::from(unix_secs), 0).single()?;
+    Some(format!("[{}] ", at.format(TIMESTAMP_FORMAT)))
 }
 
 /// Gives the chat window the size, the text size, and the background of the settings.
@@ -738,10 +994,16 @@ pub fn update_chat_panel(
                     continue;
                 };
 
-                let segments: Vec<(String, Color)> = match line {
+                let mut segments: Vec<(String, Color)> = match line {
                     Some(l) => segment_line(l),
                     None => Vec::new(),
                 };
+                if graphics.chat_window.timestamps {
+                    let stamp = line.and_then(|l| timestamp_text(&chrono::Local, l.server_ts));
+                    if let Some(stamp) = stamp {
+                        segments.insert(0, (stamp, TIMESTAMP_COLOR));
+                    }
+                }
                 for (i, span_child) in span_children
                     .into_iter()
                     .flat_map(|children| children.iter())
@@ -1088,7 +1350,8 @@ pub fn apply_chat_layout(
                 FlexDirection::Column
             };
         } else if tab_bar {
-            node.display = if tabbed { Display::Flex } else { Display::None };
+            let shown = tabbed || crate::hud::menu::root_grouped();
+            node.display = if shown { Display::Flex } else { Display::None };
         } else {
             node.width = Val::Px(region.width());
             node.max_width = Val::Auto;
@@ -1258,14 +1521,20 @@ pub fn update_chat_tab_visuals_system(
     }
 
     for (button, mut border, mut node, children) in &mut tab_q {
-        node.display = if ChatKind::available_in_layout(graphics.chat_layout, graphics.debug_chat)
-            .contains(&button.kind)
-        {
+        let grouped = crate::hud::menu::root_grouped();
+        let offered = if grouped {
+            ChatKind::available(graphics.debug_chat).contains(&button.kind)
+        } else {
+            ChatKind::available_in_layout(graphics.chat_layout, graphics.debug_chat)
+                .contains(&button.kind)
+        };
+        node.display = if offered {
             Display::Flex
         } else {
             Display::None
         };
-        let is_active = button.kind == active.0;
+        let is_active =
+            button.kind == active.0 && (!grouped || graphics.chat_layout == ChatLayout::Tabbed);
         let is_unread = !is_active && unread.get(button.kind);
         let (border_c, label_c) = if is_active {
             (theme::CURSOR, theme::CURSOR)

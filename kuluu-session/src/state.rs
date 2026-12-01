@@ -433,6 +433,12 @@ impl From<ffxi_proto::decode::JobInfo> for JobInfoState {
     }
 }
 
+fn unix_now_secs() -> u32 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() as u32)
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SessionState {
     pub stage: Stage,
@@ -1555,7 +1561,11 @@ const CHAT_HISTORY_CAP: usize = 256;
 impl SessionState {
     /// The one append path for chat, so `chat_dropped` cannot drift from the
     /// evictions that make it true.
-    pub fn push_chat(&mut self, line: ChatLine) {
+    /// The server gives a chat line no time, so the line takes the local time it comes.
+    pub fn push_chat(&mut self, mut line: ChatLine) {
+        if line.server_ts == 0 {
+            line.server_ts = unix_now_secs();
+        }
         self.chat.push(line);
         if self.chat.len() > CHAT_HISTORY_CAP {
             let drop = self.chat.len() - CHAT_HISTORY_CAP;

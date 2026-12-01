@@ -74,6 +74,9 @@ pub fn debug_chat_line(text: String) -> ChatLine {
 impl SceneState {
     pub fn push_local_toast(&mut self, mut line: ChatLine) {
         line.local_seq = self.server_chat_seen;
+        if line.server_ts == 0 {
+            line.server_ts = kuluu_snapshot::recast_now_unix();
+        }
         self.local_toasts.push(line);
         if self.local_toasts.len() > LOCAL_TOAST_CAP {
             let drop_n = self.local_toasts.len() - LOCAL_TOAST_CAP;
