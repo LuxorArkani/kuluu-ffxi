@@ -153,6 +153,10 @@ fn parse_graphics_settings(bytes: &[u8]) -> Result<GraphicsSettings> {
     if let Some(x) = take(&v, "mouse_invert_y") {
         s.mouse_invert_y = x;
     }
+    if let Some(x) = take::<kuluu_render::graphics_settings::ChatWindowSettings>(&v, "chat_window")
+    {
+        s.chat_window = x.clamped();
+    }
     if let Some(x) = take::<DynamicLights>(&v, "dynamic_lights") {
         s.dynamic_lights = x;
     }

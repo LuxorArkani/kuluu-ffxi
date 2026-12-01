@@ -178,8 +178,11 @@ pub fn spawn_bottom_left_stack(
             },
         ))
         .with_children(|p| {
-            chat_panel::spawn_chat_panels_as_children(p);
-            chat_panel::spawn_chat_tab_bar_as_child(p);
+            // With the grouped menu on, the chat log is a window of its own.
+            if !menu::root_grouped() {
+                chat_panel::spawn_chat_panels_as_children(p);
+                chat_panel::spawn_chat_tab_bar_as_child(p);
+            }
 
             p.spawn((
                 ChatTools,
@@ -363,6 +366,10 @@ impl Plugin for HudPlugin {
         app.add_systems(
             bevy::app::PostUpdate,
             window_focus::window_focus_step_back_system,
+        );
+        app.add_systems(
+            Update,
+            chat_panel::apply_chat_window_settings.after(chat_panel::update_chat_panel),
         );
         app.init_resource::<action_bar::ActionBar>();
         app.init_resource::<action_bar::ActionBarPicker>();
@@ -677,6 +684,7 @@ pub fn add_hud_spawners<L: bevy::ecs::schedule::ScheduleLabel + Clone>(app: &mut
             bazaar_view::spawn_bazaar_view,
             status_panel::spawn_status_panel,
             action_bar::spawn_action_bar,
+            chat_panel::spawn_chat_window,
             equipment_screen::spawn_equipment_screen,
             delivery::spawn_delivery_screen,
             auction::spawn_auction_screen,

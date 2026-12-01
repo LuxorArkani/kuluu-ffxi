@@ -189,8 +189,8 @@ pub struct PickerList;
 #[derive(Component)]
 pub struct PickerRow(SlotAction);
 
-/// The bar sits above the chat box.
-const BAR_BOTTOM_PX: f32 = 124.0;
+/// The bar sits at the bottom of the screen, between the minimap and the party list.
+const BAR_BOTTOM_PX: f32 = 56.0;
 /// The bar is over the plain HUD and under the windows.
 const BAR_Z: i32 = 20;
 const BAR_PAD_PX: f32 = 5.0;

@@ -455,6 +455,10 @@ pub enum GraphicsField {
     CameraSpring,
     MouseSensitivity,
     MouseInvertY,
+    ChatFontSize,
+    ChatWidth,
+    ChatHeight,
+    ChatOpacity,
     ChatLayout,
     DebugChat,
     Fullscreen,
@@ -520,6 +524,10 @@ impl GraphicsField {
             GraphicsField::CameraSpring => "Camera Spring",
             GraphicsField::MouseSensitivity => "Mouse Sensitivity",
             GraphicsField::MouseInvertY => "Invert Mouse Y",
+            GraphicsField::ChatFontSize => "Chat Font Size",
+            GraphicsField::ChatWidth => "Chat Width",
+            GraphicsField::ChatHeight => "Chat Height",
+            GraphicsField::ChatOpacity => "Chat Background",
             GraphicsField::ChatLayout => "Chat Layout",
             GraphicsField::DebugChat => "Debug Chat",
             GraphicsField::Fullscreen => "Fullscreen",
@@ -620,6 +628,53 @@ const MOUSE_SENSITIVITY_SLOTS: &[f32] = &[0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 
 
 fn default_mouse_sensitivity() -> f32 {
     DEFAULT_MOUSE_SENSITIVITY
+}
+
+const CHAT_FONT_SLOTS: &[f32] = &[11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 18.0, 20.0];
+const CHAT_WIDTH_SLOTS: &[f32] = &[360.0, 420.0, 480.0, 560.0, 640.0, 760.0];
+const CHAT_HEIGHT_SLOTS: &[f32] = &[120.0, 160.0, 200.0, 240.0, 300.0, 360.0];
+const CHAT_OPACITY_SLOTS: &[f32] = &[0.0, 0.25, 0.5, 0.75, 0.9, 1.0];
+
+/// The look of the chat window: the size of its text, the size of its log, and how much its
+/// background hides the world. Tier: client-only.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(default)]
+pub struct ChatWindowSettings {
+    pub font_px: f32,
+    pub width_px: f32,
+    pub height_px: f32,
+    pub opacity: f32,
+}
+
+impl Default for ChatWindowSettings {
+    fn default() -> Self {
+        Self {
+            font_px: 13.0,
+            width_px: 480.0,
+            height_px: 200.0,
+            opacity: 0.75,
+        }
+    }
+}
+
+impl ChatWindowSettings {
+    /// A value from a settings file, held to the range of the menu.
+    pub fn clamped(self) -> Self {
+        let within = |value: f32, slots: &[f32], fallback: f32| {
+            if value.is_finite() {
+                value.clamp(slots[0], slots[slots.len() - 1])
+            } else {
+                fallback
+            }
+        };
+        let default = Self::default();
+        Self {
+            font_px: within(self.font_px, CHAT_FONT_SLOTS, default.font_px),
+            width_px: within(self.width_px, CHAT_WIDTH_SLOTS, default.width_px),
+            height_px: within(self.height_px, CHAT_HEIGHT_SLOTS, default.height_px),
+            opacity: within(self.opacity, CHAT_OPACITY_SLOTS, default.opacity),
+        }
+    }
 }
 fn default_camera_spring() -> bool {
     true
@@ -749,6 +804,8 @@ pub struct GraphicsSettings {
     /// Mouse motion down lowers the eye in place of raising it.
     #[serde(default)]
     pub mouse_invert_y: bool,
+    #[serde(default)]
+    pub chat_window: ChatWindowSettings,
     #[serde(default)]
     pub chat_layout: ChatLayout,
     #[serde(default)]
@@ -1036,6 +1093,7 @@ impl GraphicsSettings {
                 camera_leash_yalms: DEFAULT_CAMERA_LEASH_YALMS,
                 mouse_sensitivity: DEFAULT_MOUSE_SENSITIVITY,
                 mouse_invert_y: false,
+                chat_window: ChatWindowSettings::default(),
                 chat_layout: ChatLayout::default(),
                 debug_chat: false,
                 dynamic_lights: DynamicLights::Off,
@@ -1086,6 +1144,7 @@ impl GraphicsSettings {
                 camera_leash_yalms: DEFAULT_CAMERA_LEASH_YALMS,
                 mouse_sensitivity: DEFAULT_MOUSE_SENSITIVITY,
                 mouse_invert_y: false,
+                chat_window: ChatWindowSettings::default(),
                 chat_layout: ChatLayout::default(),
                 debug_chat: false,
                 dynamic_lights: DynamicLights::Vanilla,
@@ -1136,6 +1195,7 @@ impl GraphicsSettings {
                 camera_leash_yalms: DEFAULT_CAMERA_LEASH_YALMS,
                 mouse_sensitivity: DEFAULT_MOUSE_SENSITIVITY,
                 mouse_invert_y: false,
+                chat_window: ChatWindowSettings::default(),
                 chat_layout: ChatLayout::default(),
                 debug_chat: false,
                 dynamic_lights: DynamicLights::Vanilla,
@@ -1186,6 +1246,7 @@ impl GraphicsSettings {
                 camera_leash_yalms: DEFAULT_CAMERA_LEASH_YALMS,
                 mouse_sensitivity: DEFAULT_MOUSE_SENSITIVITY,
                 mouse_invert_y: false,
+                chat_window: ChatWindowSettings::default(),
                 chat_layout: ChatLayout::default(),
                 debug_chat: false,
                 dynamic_lights: DynamicLights::Vanilla,
@@ -1240,6 +1301,7 @@ impl GraphicsSettings {
                 camera_leash_yalms: DEFAULT_CAMERA_LEASH_YALMS,
                 mouse_sensitivity: DEFAULT_MOUSE_SENSITIVITY,
                 mouse_invert_y: false,
+                chat_window: ChatWindowSettings::default(),
                 chat_layout: ChatLayout::default(),
                 debug_chat: false,
                 dynamic_lights: DynamicLights::Enhanced,
@@ -1291,6 +1353,7 @@ impl GraphicsSettings {
                 camera_leash_yalms: DEFAULT_CAMERA_LEASH_YALMS,
                 mouse_sensitivity: DEFAULT_MOUSE_SENSITIVITY,
                 mouse_invert_y: false,
+                chat_window: ChatWindowSettings::default(),
                 chat_layout: ChatLayout::default(),
                 debug_chat: false,
                 dynamic_lights: DynamicLights::Enhanced,
@@ -1393,6 +1456,10 @@ impl GraphicsSettings {
             GraphicsField::CameraSpring => self.toggle_label(field, self.camera_spring),
             GraphicsField::MouseSensitivity => format!("{:.0}%", self.mouse_sensitivity * 100.0),
             GraphicsField::MouseInvertY => self.toggle_label(field, self.mouse_invert_y),
+            GraphicsField::ChatFontSize => format!("{:.0} px", self.chat_window.font_px),
+            GraphicsField::ChatWidth => format!("{:.0} px", self.chat_window.width_px),
+            GraphicsField::ChatHeight => format!("{:.0} px", self.chat_window.height_px),
+            GraphicsField::ChatOpacity => format!("{:.0}%", self.chat_window.opacity * 100.0),
             GraphicsField::ChatLayout => self.chat_layout.label(),
             GraphicsField::DebugChat => self.toggle_label(field, self.debug_chat),
 
@@ -1510,6 +1577,11 @@ impl GraphicsSettings {
                 let arrival = self.enhanced_actor_arrival;
                 let minimap_radar = self.minimap_radar;
                 let chat_layout = self.chat_layout;
+                let pointer = (
+                    self.mouse_sensitivity,
+                    self.mouse_invert_y,
+                    self.chat_window,
+                );
                 let debug_chat = self.debug_chat;
                 let ui_scale = self.ui_scale;
                 let vsync = self.vsync;
@@ -1536,6 +1608,11 @@ impl GraphicsSettings {
                 self.minimap_radar = minimap_radar;
                 self.ui_scale = ui_scale;
                 self.chat_layout = chat_layout;
+                (
+                    self.mouse_sensitivity,
+                    self.mouse_invert_y,
+                    self.chat_window,
+                ) = pointer;
                 self.debug_chat = debug_chat;
                 self.vsync = vsync;
                 self.fps_cap = fps_cap;
@@ -1628,6 +1705,22 @@ impl GraphicsSettings {
                 if delta != 0 {
                     self.mouse_invert_y = !self.mouse_invert_y;
                 }
+            }
+            GraphicsField::ChatFontSize => {
+                self.chat_window.font_px =
+                    cycle_slot_f32(self.chat_window.font_px, CHAT_FONT_SLOTS, delta);
+            }
+            GraphicsField::ChatWidth => {
+                self.chat_window.width_px =
+                    cycle_slot_f32(self.chat_window.width_px, CHAT_WIDTH_SLOTS, delta);
+            }
+            GraphicsField::ChatHeight => {
+                self.chat_window.height_px =
+                    cycle_slot_f32(self.chat_window.height_px, CHAT_HEIGHT_SLOTS, delta);
+            }
+            GraphicsField::ChatOpacity => {
+                self.chat_window.opacity =
+                    cycle_slot_f32(self.chat_window.opacity, CHAT_OPACITY_SLOTS, delta);
             }
             GraphicsField::DebugChat => {
                 if delta != 0 {
@@ -1775,6 +1868,9 @@ impl GraphicsSettings {
             self.ui_scale,
             self.chat_layout,
             self.debug_chat,
+            self.mouse_sensitivity,
+            self.mouse_invert_y,
+            self.chat_window,
         );
         *self = Self::for_preset(QualityPreset::Minimum);
         (
@@ -1782,6 +1878,9 @@ impl GraphicsSettings {
             self.ui_scale,
             self.chat_layout,
             self.debug_chat,
+            self.mouse_sensitivity,
+            self.mouse_invert_y,
+            self.chat_window,
         ) = config;
         self.dlss_supported = dlss_supported;
         self.dlss_menu_enabled = dlss_menu_enabled;
@@ -2028,6 +2127,15 @@ pub const CONFIG_SECTIONS: &[GraphicsSection] = &[
     GraphicsSection {
         header: "Mouse",
         fields: &[GraphicsField::MouseSensitivity, GraphicsField::MouseInvertY],
+    },
+    GraphicsSection {
+        header: "Chat",
+        fields: &[
+            GraphicsField::ChatFontSize,
+            GraphicsField::ChatWidth,
+            GraphicsField::ChatHeight,
+            GraphicsField::ChatOpacity,
+        ],
     },
     GraphicsSection {
         header: ENHANCED_SECTION,
@@ -3101,6 +3209,7 @@ mod tests {
             camera_leash_yalms: DEFAULT_CAMERA_LEASH_YALMS,
             mouse_sensitivity: DEFAULT_MOUSE_SENSITIVITY,
             mouse_invert_y: false,
+            chat_window: ChatWindowSettings::default(),
             chat_layout: ChatLayout::default(),
             debug_chat: false,
             ..Default::default()

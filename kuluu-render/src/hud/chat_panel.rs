@@ -268,6 +268,183 @@ const LOG_TEXT_COLOR: Color = Color::srgb(0.95, 0.95, 0.55);
 const ACTION_TEXT_COLOR: Color = Color::srgb(1.00, 1.00, 0.20);
 const YELL_TEXT_COLOR: Color = Color::srgb(1.00, 0.50, 0.50);
 
+/// The chat log as a window that the player moves by its header, for the grouped menu.
+/// Tier: client-only.
+#[derive(Component)]
+pub struct ChatWindow;
+
+#[derive(Component)]
+pub struct ChatWindowHeader;
+
+/// Where the chat window opens: at the left edge, over the minimap and the clock.
+const CHAT_WINDOW_LEFT_PX: f32 = 8.0;
+const CHAT_WINDOW_BOTTOM_PX: f32 = 150.0;
+const CHAT_WINDOW_RADIUS_PX: f32 = 8.0;
+const CHAT_WINDOW_HEADER_PAD_X_PX: f32 = 8.0;
+const CHAT_WINDOW_HEADER_PAD_Y_PX: f32 = 2.0;
+const CHAT_WINDOW_HEADER_GAP_PX: f32 = 8.0;
+const CHAT_WINDOW_HEADER_FONT_PX: f32 = 12.0;
+const CHAT_WINDOW_TITLE: &str = "Chat";
+const CHAT_INPUT_HEIGHT_PX: f32 = 24.0;
+
+pub fn spawn_chat_window(mut commands: Commands) {
+    use crate::hud::window::{palette, HudWindow, HudWindowName, HudWindowTitleBar};
+    use crate::ui_font::Typeface;
+    if !crate::hud::menu::root_grouped() {
+        return;
+    }
+    commands
+        .spawn((
+            crate::components::InGameEntity,
+            Node {
+                position_type: PositionType::Absolute,
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                justify_content: JustifyContent::FlexStart,
+                align_items: AlignItems::FlexEnd,
+                padding: UiRect {
+                    left: Val::Px(CHAT_WINDOW_LEFT_PX),
+                    bottom: Val::Px(CHAT_WINDOW_BOTTOM_PX),
+                    ..default()
+                },
+                ..default()
+            },
+            Pickable::IGNORE,
+        ))
+        .with_children(|screen| {
+            screen
+                .spawn((
+                    ChatWindow,
+                    HudWindow::at(Vec2::ZERO),
+                    HudWindowName("chat"),
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        border: UiRect::all(Val::Px(1.0)),
+                        border_radius: BorderRadius::all(Val::Px(CHAT_WINDOW_RADIUS_PX)),
+                        overflow: Overflow::clip(),
+                        ..default()
+                    },
+                    BackgroundColor(palette::PANEL_BG),
+                    BorderColor::all(palette::EDGE),
+                ))
+                .with_children(|window| {
+                    window
+                        .spawn((
+                            ChatWindowHeader,
+                            HudWindowTitleBar,
+                            Node {
+                                flex_direction: FlexDirection::Row,
+                                align_items: AlignItems::Center,
+                                column_gap: Val::Px(CHAT_WINDOW_HEADER_GAP_PX),
+                                padding: UiRect::axes(
+                                    Val::Px(CHAT_WINDOW_HEADER_PAD_X_PX),
+                                    Val::Px(CHAT_WINDOW_HEADER_PAD_Y_PX),
+                                ),
+                                border: UiRect::bottom(Val::Px(1.0)),
+                                ..default()
+                            },
+                            BackgroundColor(palette::TITLE_BAR_BG),
+                            BorderColor::all(palette::SLOT_EDGE),
+                        ))
+                        .with_children(|header| {
+                            header.spawn((
+                                Text::new(CHAT_WINDOW_TITLE),
+                                Typeface::Heading,
+                                style::text_font(CHAT_WINDOW_HEADER_FONT_PX),
+                                TextColor(palette::HEADING),
+                                Pickable::IGNORE,
+                            ));
+                            spawn_chat_tab_bar_as_child(header);
+                        });
+                    spawn_chat_panels_as_children(window);
+                    window
+                        .spawn((
+                            crate::hud::chat_input::ChatInputBar,
+                            Node {
+                                width: Val::Percent(100.0),
+                                height: Val::Px(CHAT_INPUT_HEIGHT_PX),
+                                padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
+                                border: UiRect::top(Val::Px(1.0)),
+                                align_items: AlignItems::Center,
+                                display: Display::None,
+                                ..default()
+                            },
+                            BackgroundColor(palette::WELL),
+                            BorderColor::all(palette::SLOT_EDGE),
+                        ))
+                        .with_children(|bar| {
+                            bar.spawn((
+                                crate::hud::chat_input::ChatInputText,
+                                Text::new("> _"),
+                                style::text_font(13.0),
+                                TextColor(palette::TEXT),
+                            ));
+                        });
+                });
+        });
+}
+
+/// Gives the chat window the size, the text size, and the background of the settings.
+pub fn apply_chat_window_settings(
+    graphics: Res<GraphicsSettings>,
+    mut windows: Query<(&mut Node, &mut BackgroundColor), With<ChatWindow>>,
+    mut headers: Query<&mut BackgroundColor, (With<ChatWindowHeader>, Without<ChatWindow>)>,
+    mut panels: Query<
+        (&mut Node, &mut BackgroundColor),
+        (
+            With<ChatPanel>,
+            Without<ChatWindow>,
+            Without<ChatWindowHeader>,
+        ),
+    >,
+    mut fonts: Query<
+        &mut TextFont,
+        Or<(
+            With<ChatRowBody>,
+            With<ChatRowSpan>,
+            With<crate::hud::chat_input::ChatInputText>,
+        )>,
+    >,
+) {
+    use crate::hud::window::palette;
+    let Ok((mut node, mut background)) = windows.single_mut() else {
+        return;
+    };
+    let chat = graphics.chat_window;
+    let width = Val::Px(chat.width_px);
+    if node.width != width {
+        node.width = width;
+    }
+    let fill = palette::PANEL_BG.with_alpha(chat.opacity);
+    if background.0 != fill {
+        background.0 = fill;
+    }
+    let header_fill = palette::TITLE_BAR_BG.with_alpha(chat.opacity.max(HEADER_MIN_OPACITY));
+    for mut header in &mut headers {
+        if header.0 != header_fill {
+            header.0 = header_fill;
+        }
+    }
+    for (mut panel, mut panel_background) in &mut panels {
+        if panel.border != UiRect::ZERO {
+            panel.border = UiRect::ZERO;
+        }
+        if panel_background.0 != Color::NONE {
+            panel_background.0 = Color::NONE;
+        }
+    }
+    let size = style::text_font(chat.font_px).font_size;
+    for mut font in &mut fonts {
+        if font.font_size != size {
+            font.font_size = size;
+        }
+    }
+}
+
+/// The header stays visible when the background of the log is clear, so the player can find the
+/// part that moves the window.
+const HEADER_MIN_OPACITY: f32 = 0.5;
+
 pub fn spawn_chat_panels_as_children(p: &mut ChildSpawnerCommands) {
     p.spawn((
         ChatPanelGroup,
@@ -511,7 +688,9 @@ pub fn update_chat_panel(
         if interacted {
             decay.last_active_secs = now;
         }
-        let target_h = if chat_expanded {
+        let target_h = if crate::hud::menu::root_grouped() {
+            height_limit
+        } else if chat_expanded {
             PANEL_EXPANDED_HEIGHT_PX
         } else {
             let idle = (now - decay.last_active_secs).max(0.0);
@@ -892,6 +1071,12 @@ pub fn apply_chat_layout(
     if horizontal && !horizontal_chat_layout(graphics.chat_layout, region.width()) {
         horizontal = false;
         (region, panel_height) = layout_region(horizontal);
+    }
+    // The chat window has the height of the settings. Its logs share that height.
+    if crate::hud::menu::root_grouped() {
+        horizontal = false;
+        let logs = if tabbed { 1 } else { window_count.max(1) };
+        panel_height = graphics.chat_window.height_px / logs as f32;
     }
     for (mut node, area, tab_bar) in &mut nodes {
         if let Some(mut area) = area {

@@ -10,6 +10,10 @@ pub struct ChatInputBar;
 pub struct ChatInputText;
 
 pub fn spawn_chat_input(mut commands: Commands) {
+    // With the grouped menu on, the chat window has the input line.
+    if crate::hud::menu::root_grouped() {
+        return;
+    }
     commands
         .spawn((
             crate::components::InGameEntity,
