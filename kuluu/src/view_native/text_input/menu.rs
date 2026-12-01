@@ -164,7 +164,16 @@ pub(super) fn confirm_menu_at_cursor(
         let entry = STATUS_ENTRIES.get(cursor)?;
         match entry.kind {
             StatusEntryKind::Profile => {
-                status_profile_open.0 = true;
+                status_profile_open.profile = true;
+            }
+            StatusEntryKind::JobLevels
+            | StatusEntryKind::CombatSkill
+            | StatusEntryKind::MagicSkill
+            | StatusEntryKind::CraftSkill
+                if kuluu_render::hud::menu::root_grouped() =>
+            {
+                status_profile_open.page =
+                    kuluu_render::hud::status_panel::StatusPage::of(entry.kind);
             }
             StatusEntryKind::PlayTime => {
                 let line =
@@ -995,7 +1004,8 @@ pub(super) fn handle_menu_key(
     }
     if bindings.matches_logical(Action::NavCancel, key) {
         if matches!(kind, MenuKind::Status) {
-            status_profile_open.0 = false;
+            status_profile_open.profile = false;
+            status_profile_open.page = None;
         }
         // Cancel pops one level; from Root it closes back to the world.
         return if !stack.pop() {

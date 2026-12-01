@@ -264,6 +264,118 @@ impl JobInfo {
     }
 }
 
+/// s2c 0x062 GP_SERV_COMMAND_CLISTATUS2: the skill table of the self character.
+/// vendor/server/src/map/packets/s2c/0x062_clistatus2.h puts `skill_base[64]` after
+/// `CommandRecast[31]`. The index is the skill id. charutils.cpp BuildingCharSkillsTable
+/// gives the value layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CliStatus2 {
+    pub skill_base: [u16; Self::SKILL_COUNT],
+}
+
+/// One entry of `CliStatus2::skill_base`, read as a combat skill or a magic skill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SkillValue {
+    pub value: u16,
+    /// The skill is at its cap for the current job and level.
+    pub capped: bool,
+}
+
+/// One entry of `CliStatus2::skill_base`, read as a craft skill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CraftValue {
+    pub level: u16,
+    pub rank: u8,
+    /// The skill is at the cap of its rank.
+    pub capped: bool,
+}
+
+impl CliStatus2 {
+    pub const SKILL_COUNT: usize = 64;
+    /// The server sends this value for a skill that has no entry.
+    pub const SKILL_ABSENT: u16 = 0xFFFF;
+
+    /// The body starts after the packet header: `CommandRecast` is 31 entries of 4 bytes.
+    pub(crate) const SKILL_BASE_OFFSET: usize = 31 * 4;
+    pub(crate) const MIN_LEN: usize = Self::SKILL_BASE_OFFSET + Self::SKILL_COUNT * 2;
+
+    const CAPPED_BIT: u16 = 0x8000;
+    const VALUE_MASK: u16 = 0x7FFF;
+    const CRAFT_RANK_MASK: u16 = 0x1F;
+    const CRAFT_LEVEL_SHIFT: u32 = 5;
+    const CRAFT_LEVEL_MASK: u16 = 0x3FF;
+
+    pub fn decode(body: &[u8]) -> Result<Self, DecodeError> {
+        if body.len() < Self::MIN_LEN {
+            return Err(DecodeError::Truncated(Self::MIN_LEN, body.len()));
+        }
+        let mut skill_base = [0u16; Self::SKILL_COUNT];
+        for (index, slot) in skill_base.iter_mut().enumerate() {
+            let at = Self::SKILL_BASE_OFFSET + index * 2;
+            *slot = u16::from_le_bytes([body[at], body[at + 1]]);
+        }
+        Ok(Self { skill_base })
+    }
+
+    pub fn skill(raw: u16) -> SkillValue {
+        SkillValue {
+            value: raw & Self::VALUE_MASK,
+            capped: raw & Self::CAPPED_BIT != 0,
+        }
+    }
+
+    pub fn craft(raw: u16) -> CraftValue {
+        CraftValue {
+            level: (raw >> Self::CRAFT_LEVEL_SHIFT) & Self::CRAFT_LEVEL_MASK,
+            rank: (raw & Self::CRAFT_RANK_MASK) as u8,
+            capped: raw & Self::CAPPED_BIT != 0,
+        }
+    }
+}
+
+#[cfg(test)]
+mod clistatus2_tests {
+    use super::*;
+
+    #[test]
+    fn decode_reads_the_skill_table_after_the_recast_table() {
+        let mut body = vec![0u8; CliStatus2::MIN_LEN];
+        let sword = 3;
+        let at = CliStatus2::SKILL_BASE_OFFSET + sword * 2;
+        body[at..at + 2].copy_from_slice(&0x8005u16.to_le_bytes());
+        let table = CliStatus2::decode(&body).unwrap();
+        assert_eq!(
+            CliStatus2::skill(table.skill_base[sword]),
+            SkillValue {
+                value: 5,
+                capped: true
+            }
+        );
+        assert_eq!(table.skill_base[sword + 1], 0);
+    }
+
+    #[test]
+    fn decode_refuses_a_short_body() {
+        let body = vec![0u8; CliStatus2::MIN_LEN - 1];
+        assert!(CliStatus2::decode(&body).is_err());
+    }
+
+    #[test]
+    fn craft_value_splits_level_and_rank() {
+        let level = 12;
+        let rank = 1;
+        let raw = (level << 5) | rank;
+        assert_eq!(
+            CliStatus2::craft(raw),
+            CraftValue {
+                level,
+                rank: rank as u8,
+                capped: false
+            }
+        );
+    }
+}
+
 pin_s2c_offset!(
     CliStatus::HP_MAX_OFFSET,
     lsb::STATUSDATA_HPMAX,

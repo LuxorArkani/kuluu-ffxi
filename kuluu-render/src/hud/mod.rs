@@ -498,6 +498,7 @@ impl Plugin for HudPlugin {
                 bazaar_view::update_bazaar_view,
                 bazaar_view::update_bazaar_scrollbar.after(bazaar_view::update_bazaar_view),
                 status_panel::update_status_panel,
+                status_panel::update_status_page,
                 equipment_screen::update_equipment_screen.after(menu::refresh_dynamic_menu_rows),
                 delivery::rebuild_delivery_inventory,
                 delivery::update_delivery_screen.after(delivery::rebuild_delivery_inventory),

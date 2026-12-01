@@ -227,19 +227,23 @@ fn spawn_status_window(commands: &mut Commands) {
 pub fn status_window_close_system(
     mut requests: MessageReader<crate::hud::window::HudWindowCloseRequested>,
     panels: Query<(), With<StatusPanel>>,
+    pages: Query<(), With<StatusPageWindow>>,
     mut open: ResMut<StatusProfileOpen>,
 ) {
-    if requests
-        .read()
-        .any(|request| panels.contains(request.window))
-    {
-        open.0 = false;
+    for request in requests.read() {
+        if panels.contains(request.window) {
+            open.profile = false;
+        }
+        if pages.contains(request.window) {
+            open.page = None;
+        }
     }
 }
 
 pub fn spawn_status_panel(mut commands: Commands) {
     if crate::hud::menu::root_grouped() {
         spawn_status_window(&mut commands);
+        spawn_status_page_window(&mut commands);
         return;
     }
     commands
@@ -273,12 +277,293 @@ pub fn status_entry_built(index: usize) -> bool {
         matches!(
             entry.kind,
             StatusEntryKind::Profile | StatusEntryKind::PlayTime
-        )
+        ) || (crate::hud::menu::root_grouped() && StatusPage::of(entry.kind).is_some())
     })
 }
 
+/// The Status windows that are open: the profile, and one page of rows.
 #[derive(Resource, Debug, Clone, Copy, Default)]
-pub struct StatusProfileOpen(pub bool);
+pub struct StatusProfileOpen {
+    pub profile: bool,
+    pub page: Option<StatusPage>,
+}
+
+/// A Status entry that shows a window of name and value rows. Tier: client-only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusPage {
+    JobLevels,
+    CombatSkill,
+    MagicSkill,
+    CraftSkill,
+}
+
+impl StatusPage {
+    pub fn of(kind: StatusEntryKind) -> Option<Self> {
+        match kind {
+            StatusEntryKind::JobLevels => Some(Self::JobLevels),
+            StatusEntryKind::CombatSkill => Some(Self::CombatSkill),
+            StatusEntryKind::MagicSkill => Some(Self::MagicSkill),
+            StatusEntryKind::CraftSkill => Some(Self::CraftSkill),
+            _ => None,
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::JobLevels => "Job Levels",
+            Self::CombatSkill => "Combat Skills",
+            Self::MagicSkill => "Magic Skills",
+            Self::CraftSkill => "Craft Skills",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusPageRow {
+    pub label: String,
+    pub value: String,
+    /// The skill is at its cap. The row shows the value in the cap colour.
+    pub capped: bool,
+}
+
+/// Skill ids, from `ffxi_vocab::skill_names`. The automaton skills (22 to 24) are not in the
+/// server's table: vendor/server/src/map/packets/s2c/0x062_clistatus2.cpp.
+const COMBAT_SKILL_IDS: &[std::ops::RangeInclusive<u8>] = &[1..=12, 25..=31];
+const MAGIC_SKILL_IDS: &[std::ops::RangeInclusive<u8>] = &[32..=45];
+const CRAFT_SKILL_IDS: &[std::ops::RangeInclusive<u8>] = &[48..=57];
+
+/// Craft rank names, indexed by rank.
+const CRAFT_RANKS: &[&str] = &[
+    "Amateur",
+    "Recruit",
+    "Initiate",
+    "Novice",
+    "Apprentice",
+    "Journeyman",
+    "Craftsman",
+    "Artisan",
+    "Adept",
+    "Veteran",
+    "Expert",
+];
+
+fn skill_ids(ranges: &'static [std::ops::RangeInclusive<u8>]) -> impl Iterator<Item = u8> {
+    ranges.iter().flat_map(|range| range.clone())
+}
+
+fn present_skill(skills: &[u16], id: u8) -> Option<(&'static str, u16)> {
+    let raw = skills.get(id as usize).copied()?;
+    if raw == ffxi_proto::decode::CliStatus2::SKILL_ABSENT {
+        return None;
+    }
+    Some((ffxi_vocab::skill_names::lookup(id)?, raw))
+}
+
+/// A skill that no job of the character has comes as value 0 with the cap flag. It has no row.
+fn skill_rows(
+    skills: &[u16],
+    ranges: &'static [std::ops::RangeInclusive<u8>],
+) -> Vec<StatusPageRow> {
+    skill_ids(ranges)
+        .filter_map(|id| {
+            let (name, raw) = present_skill(skills, id)?;
+            let skill = ffxi_proto::decode::CliStatus2::skill(raw);
+            if skill.value == 0 && skill.capped {
+                return None;
+            }
+            Some(StatusPageRow {
+                label: name.to_string(),
+                value: skill.value.to_string(),
+                capped: skill.capped,
+            })
+        })
+        .collect()
+}
+
+fn craft_rows(skills: &[u16]) -> Vec<StatusPageRow> {
+    skill_ids(CRAFT_SKILL_IDS)
+        .filter_map(|id| {
+            let (name, raw) = present_skill(skills, id)?;
+            let craft = ffxi_proto::decode::CliStatus2::craft(raw);
+            let value = match CRAFT_RANKS.get(craft.rank as usize) {
+                Some(rank) => format!("{}  {rank}", craft.level),
+                None => craft.level.to_string(),
+            };
+            Some(StatusPageRow {
+                label: name.to_string(),
+                value,
+                capped: craft.capped,
+            })
+        })
+        .collect()
+}
+
+pub fn status_page_rows(
+    page: StatusPage,
+    overlay: &ActiveOverlay,
+    snap: &kuluu_snapshot::SceneSnapshot,
+) -> Vec<StatusPageRow> {
+    match page {
+        StatusPage::JobLevels => {
+            let levels: Vec<(u8, u8)> = snap
+                .job_levels
+                .iter()
+                .enumerate()
+                .filter(|(_, level)| **level > 0)
+                .map(|(job_id, level)| (job_id as u8, *level))
+                .collect();
+            job_level_rows(overlay, &levels)
+                .into_iter()
+                .map(|row| StatusPageRow {
+                    label: row.name.to_string(),
+                    value: row.level.to_string(),
+                    capped: false,
+                })
+                .collect()
+        }
+        StatusPage::CombatSkill => skill_rows(&snap.skills, COMBAT_SKILL_IDS),
+        StatusPage::MagicSkill => skill_rows(&snap.skills, MAGIC_SKILL_IDS),
+        StatusPage::CraftSkill => craft_rows(&snap.skills),
+    }
+}
+
+#[derive(Component)]
+pub struct StatusPageWindow;
+
+#[derive(Component)]
+pub struct StatusPageTitle;
+
+#[derive(Component)]
+pub struct StatusPageBody;
+
+/// Where the page window opens from the centre: to the right of the Status list window.
+const PAGE_WINDOW_OFFSET: Vec2 = Vec2::new(270.0, 0.0);
+const PAGE_WINDOW_WIDTH_PX: f32 = 240.0;
+const PAGE_ROW_FONT_PX: f32 = 13.0;
+const PAGE_ROW_GAP_PX: f32 = 3.0;
+const PAGE_EMPTY_TEXT: &str = "No data from the server.";
+/// The colour of a value at its cap. Retail shows a capped skill in blue.
+const PAGE_CAPPED: Color = Color::srgb(0.47, 0.72, 1.0);
+
+fn spawn_status_page_window(commands: &mut Commands) {
+    let (mut container, pick) = crate::hud::window::centring_container();
+    container.display = Display::Flex;
+    commands
+        .spawn((crate::components::InGameEntity, container, pick))
+        .with_children(|screen| {
+            let (mut frame, bg, border) = crate::hud::window::window_frame();
+            frame.width = Val::Px(PAGE_WINDOW_WIDTH_PX);
+            frame.left = Val::Px(PAGE_WINDOW_OFFSET.x);
+            frame.top = Val::Px(PAGE_WINDOW_OFFSET.y);
+            frame.display = Display::None;
+            screen
+                .spawn((
+                    StatusPageWindow,
+                    crate::hud::window::HudWindow::at(PAGE_WINDOW_OFFSET),
+                    crate::hud::window::HudWindowName("status-page"),
+                    frame,
+                    bg,
+                    border,
+                ))
+                .with_children(|p| {
+                    crate::hud::window::spawn_title_bar(p, (StatusPageTitle, Text::new("")));
+                    p.spawn((
+                        StatusPageBody,
+                        Node {
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(PAGE_ROW_GAP_PX),
+                            ..default()
+                        },
+                    ));
+                });
+        });
+}
+
+fn spawn_page_rows(body: &mut ChildSpawnerCommands, rows: &[StatusPageRow]) {
+    use crate::hud::window::palette;
+    use crate::ui_font::Typeface;
+    if rows.is_empty() {
+        body.spawn((
+            Text::new(PAGE_EMPTY_TEXT),
+            Typeface::Body,
+            style::text_font(PAGE_ROW_FONT_PX),
+            TextColor(palette::MUTED),
+        ));
+        return;
+    }
+    for row in rows {
+        body.spawn(Node {
+            flex_direction: FlexDirection::Row,
+            justify_content: JustifyContent::SpaceBetween,
+            ..default()
+        })
+        .with_children(|line| {
+            line.spawn((
+                Text::new(row.label.clone()),
+                Typeface::Body,
+                style::text_font(PAGE_ROW_FONT_PX),
+                TextColor(palette::MUTED),
+            ));
+            let colour = if row.capped {
+                PAGE_CAPPED
+            } else {
+                palette::TEXT
+            };
+            line.spawn((
+                Text::new(row.value.clone()),
+                Typeface::BodyStrong,
+                style::text_font(PAGE_ROW_FONT_PX),
+                TextColor(colour),
+            ));
+        });
+    }
+}
+
+/// Shows the open page, and builds its rows again when the page or its data changes.
+pub fn update_status_page(
+    open: Res<StatusProfileOpen>,
+    state: Res<SceneState>,
+    overlay: Res<ActiveOverlay>,
+    mut layers: ResMut<crate::hud::window::HudWindowStack>,
+    mut window_q: Query<(Entity, &mut Node), With<StatusPageWindow>>,
+    mut title_q: Query<&mut Text, With<StatusPageTitle>>,
+    body_q: Query<Entity, With<StatusPageBody>>,
+    mut shown: Local<Option<(StatusPage, Vec<StatusPageRow>)>>,
+    mut commands: Commands,
+) {
+    let Ok((window, mut node)) = window_q.single_mut() else {
+        *shown = None;
+        return;
+    };
+    let Some(page) = open.page else {
+        if node.display != Display::None {
+            node.display = Display::None;
+        }
+        *shown = None;
+        return;
+    };
+    let rows = status_page_rows(page, &overlay, &state.snapshot);
+    if shown
+        .as_ref()
+        .is_some_and(|(at, built)| *at == page && *built == rows)
+    {
+        return;
+    }
+    if shown.as_ref().is_none_or(|(at, _)| *at != page) {
+        commands.entity(window).insert(GlobalZIndex(layers.raise()));
+    }
+    node.display = Display::Flex;
+    if let Ok(mut text) = title_q.single_mut() {
+        **text = page.title().to_string();
+    }
+    if let Ok(body) = body_q.single() {
+        commands
+            .entity(body)
+            .despawn_related::<Children>()
+            .with_children(|body| spawn_page_rows(body, &rows));
+    }
+    *shown = Some((page, rows));
+}
 
 pub fn update_status_panel(
     open: Res<StatusProfileOpen>,
@@ -323,7 +608,7 @@ pub fn update_status_panel(
     let Ok(mut panel_node) = panel_q.single_mut() else {
         return;
     };
-    if !open.0 {
+    if !open.profile {
         if panel_node.display != Display::None {
             panel_node.display = Display::None;
         }
@@ -515,6 +800,61 @@ mod tests {
         assert_eq!(job_abbrev(2), "MNK"); // not "MON"
         assert_eq!(job_abbrev(3), "WHM"); // not "WHI"
         assert_eq!(job_abbrev(4), "BLM"); // not "BLA"
+    }
+
+    fn snapshot_with_skills(set: &[(usize, u16)]) -> kuluu_snapshot::SceneSnapshot {
+        let mut skills = vec![0x8000u16; ffxi_proto::decode::CliStatus2::SKILL_COUNT];
+        for (id, raw) in set {
+            skills[*id] = *raw;
+        }
+        kuluu_snapshot::SceneSnapshot {
+            skills,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn combat_page_shows_the_skills_the_character_has() {
+        let sword = 3;
+        let axe = 5;
+        let snap = snapshot_with_skills(&[(sword, 0x8005), (axe, 0)]);
+        let rows = status_page_rows(StatusPage::CombatSkill, &ActiveOverlay::default(), &snap);
+        assert_eq!(
+            rows,
+            vec![
+                StatusPageRow {
+                    label: "Sword".to_string(),
+                    value: "5".to_string(),
+                    capped: true
+                },
+                StatusPageRow {
+                    label: "Axe".to_string(),
+                    value: "0".to_string(),
+                    capped: false
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn craft_page_shows_level_and_rank() {
+        let cooking = 56;
+        let snap = snapshot_with_skills(&[(cooking, (12 << 5) | 1)]);
+        let rows = status_page_rows(StatusPage::CraftSkill, &ActiveOverlay::default(), &snap);
+        let row = rows.iter().find(|row| row.label == "Cooking").unwrap();
+        assert_eq!(row.value, "12  Recruit");
+    }
+
+    #[test]
+    fn job_page_leaves_out_locked_jobs() {
+        let snap = kuluu_snapshot::SceneSnapshot {
+            job_levels: vec![0, 30, 0, 12],
+            ..Default::default()
+        };
+        let rows = status_page_rows(StatusPage::JobLevels, &ActiveOverlay::default(), &snap);
+        let labels: Vec<&str> = rows.iter().map(|row| row.label.as_str()).collect();
+        assert_eq!(labels, vec!["Warrior", "White Mage"]);
+        assert_eq!(rows[0].value, "30");
     }
 
     #[test]

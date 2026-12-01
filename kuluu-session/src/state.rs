@@ -617,6 +617,11 @@ pub struct SessionState {
     #[serde(default)]
     pub job_info: Option<JobInfoState>,
 
+    /// The raw skill table from s2c 0x062 CLISTATUS2, indexed by skill id. Empty until one
+    /// lands. See ffxi_proto::decode::CliStatus2.
+    #[serde(default)]
+    pub skills: Vec<u16>,
+
     /// 2F-unlock bit from the self 0x067 CharSync
     /// (vendor/server/src/map/packets/char_sync.cpp CCharSyncPacket::CCharSyncPacket); `None` until one lands.
     #[serde(default)]
@@ -2513,6 +2518,11 @@ impl SessionState {
                 self.job_info = Some(*info);
                 changed
             }
+            AgentEvent::SkillsUpdated { skills } => {
+                let changed = self.skills != *skills;
+                self.skills.clone_from(skills);
+                changed
+            }
             AgentEvent::MogHouse2fUnlockUpdated { unlocked } => {
                 let changed = self.mh_2f_unlocked != Some(*unlocked);
                 self.mh_2f_unlocked = Some(*unlocked);
@@ -2924,6 +2934,10 @@ pub enum AgentEvent {
 
     JobInfoUpdated {
         info: JobInfoState,
+    },
+
+    SkillsUpdated {
+        skills: Vec<u16>,
     },
 
     MogHouse2fUnlockUpdated {

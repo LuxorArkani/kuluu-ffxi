@@ -1051,6 +1051,16 @@ pub struct SceneSnapshot {
     /// `None` is the ordinary home-point-only menu.
     #[serde(default)]
     pub death_menu_offer: Option<DeathMenuOffer>,
+
+    /// The level of each job of the self character, indexed by job id, from s2c 0x01B. A job
+    /// that is not unlocked has level 0. Empty until the packet lands.
+    #[serde(default)]
+    pub job_levels: Vec<u8>,
+
+    /// The raw skill table of the self character, indexed by skill id, from s2c 0x062. Empty
+    /// until the packet lands. `ffxi_proto::decode::CliStatus2` gives the value layout.
+    #[serde(default)]
+    pub skills: Vec<u16>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -2298,6 +2308,8 @@ mod tests {
             check_message: None,
             widescan: WidescanList::default(),
             death_menu_offer: None,
+            job_levels: Vec::new(),
+            skills: Vec::new(),
         }
     }
 
@@ -2856,12 +2868,14 @@ mod tests {
             "check_message",
             "widescan",
             "death_menu_offer",
+            "job_levels",
+            "skills",
         ];
         want.sort();
         assert_eq!(got, want, "SceneSnapshot fields changed: additive-only, update this pin deliberately and rebuild relay consumers together");
     }
 
-    const SNAPSHOT_DEFAULT_POSTCARD_HEX: &str = "0000000000000000000000000000000019190000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
+    const SNAPSHOT_DEFAULT_POSTCARD_HEX: &str = "00000000000000000000000000000000191900000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
 
     /// Postcard is positional, not self-describing: field ORDER and TYPES are
     /// the wire format. Any reorder/retype (and any append) changes these
