@@ -1070,6 +1070,11 @@ pub struct SceneSnapshot {
     /// The party invite that waits for an answer, from s2c 0x0DC.
     #[serde(default)]
     pub party_invite: Option<PartyInvite>,
+
+    /// (spell id, absolute expiry) pairs of the client's own spell recast clock, in the same
+    /// time as `ability_recasts`. The server sends no spell recast list.
+    #[serde(default)]
+    pub spell_recasts: Vec<(u16, u32)>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -2335,6 +2340,7 @@ mod tests {
             skills: Vec::new(),
             party_effects: Vec::new(),
             party_invite: None,
+            spell_recasts: Vec::new(),
         }
     }
 
@@ -2897,12 +2903,13 @@ mod tests {
             "skills",
             "party_effects",
             "party_invite",
+            "spell_recasts",
         ];
         want.sort();
         assert_eq!(got, want, "SceneSnapshot fields changed: additive-only, update this pin deliberately and rebuild relay consumers together");
     }
 
-    const SNAPSHOT_DEFAULT_POSTCARD_HEX: &str = "000000000000000000000000000000001919000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
+    const SNAPSHOT_DEFAULT_POSTCARD_HEX: &str = "00000000000000000000000000000000191900000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
 
     /// Postcard is positional, not self-describing: field ORDER and TYPES are
     /// the wire format. Any reorder/retype (and any append) changes these

@@ -83,12 +83,108 @@ impl SlotAction {
     /// Whether the character can use the action now: the spell is known, the item is in a bag.
     pub fn available(&self, snap: &kuluu_snapshot::SceneSnapshot) -> bool {
         match self {
-            Self::Spell(id) => snap.spells_known.contains(id),
+            Self::Spell(id) => {
+                // A spell the character does not have the MP for shows as not available.
+                let cost = ffxi_vocab::job_book::spell(*id).map_or(0, |(mp_cost, _)| mp_cost);
+                let mp = crate::snapshot::resolve_self(&snap.party, snap.self_char_id)
+                    .map_or(u32::MAX, |me| me.mp);
+                snap.spells_known.contains(id) && mp >= u32::from(cost)
+            }
             Self::Ability(id) => snap.job_abilities_known.contains(id),
             Self::WeaponSkill(id) => snap.weaponskills_known.contains(id),
             Self::Item(id) => held_item(snap, *id).is_some(),
             Self::Command(_) => true,
         }
+    }
+}
+
+/// The picture of a slot. The game has no picture for each spell and each ability, so an action
+/// takes the icon of the status it gives, an item takes its item icon, and each other action
+/// takes a tile in the colour of its kind.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SlotIcon {
+    Status(u16),
+    Item(u16),
+    Tile(Color),
+}
+
+/// Tile colours by element, in the order of vendor/server/sql/spell_list.sql `SET @ELEMENT_*`:
+/// none, fire, ice, wind, earth, thunder, water, light, dark.
+const ELEMENT_TILES: [Color; 9] = [
+    Color::srgb(0.30, 0.31, 0.34),
+    Color::srgb(0.55, 0.20, 0.16),
+    Color::srgb(0.25, 0.45, 0.58),
+    Color::srgb(0.22, 0.46, 0.27),
+    Color::srgb(0.48, 0.38, 0.18),
+    Color::srgb(0.42, 0.27, 0.55),
+    Color::srgb(0.18, 0.30, 0.60),
+    Color::srgb(0.42, 0.40, 0.27),
+    Color::srgb(0.24, 0.18, 0.34),
+];
+const ABILITY_TILE: Color = Color::srgb(0.50, 0.40, 0.20);
+const WEAPON_SKILL_TILE: Color = Color::srgb(0.52, 0.24, 0.22);
+const COMMAND_TILE: Color = Color::srgb(0.28, 0.33, 0.36);
+
+impl SlotAction {
+    pub fn icon(&self) -> SlotIcon {
+        let named_status = |name: Option<&'static str>| {
+            name.and_then(ffxi_vocab::status_names::id_for)
+                .map(SlotIcon::Status)
+        };
+        match self {
+            Self::Spell(id) => ffxi_vocab::job_book::spell_status(*id)
+                .map(SlotIcon::Status)
+                .or_else(|| named_status(ffxi_vocab::spell_names::lookup(*id)))
+                .unwrap_or_else(|| {
+                    let element =
+                        ffxi_vocab::job_book::spell(*id).map_or(0, |(_, element)| element);
+                    SlotIcon::Tile(
+                        ELEMENT_TILES
+                            .get(element as usize)
+                            .copied()
+                            .unwrap_or(ELEMENT_TILES[0]),
+                    )
+                }),
+            Self::Ability(id) => named_status(ffxi_vocab::ability_names::lookup(*id))
+                .unwrap_or(SlotIcon::Tile(ABILITY_TILE)),
+            Self::WeaponSkill(_) => SlotIcon::Tile(WEAPON_SKILL_TILE),
+            Self::Item(id) => SlotIcon::Item(*id),
+            Self::Command(_) => SlotIcon::Tile(COMMAND_TILE),
+        }
+    }
+}
+
+/// The icon caches a system needs to turn a `SlotIcon` into an image.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct SlotIconLoader<'w> {
+    status_root: Res<'w, crate::hud::status_ribbon::StatusIconDatRoot>,
+    status_cache: ResMut<'w, crate::hud::status_ribbon::StatusIconCache>,
+    item_root: Res<'w, crate::hud::item_dat_root::ItemDatRoot>,
+    item_cache: ResMut<'w, crate::hud::item_dat_root::ItemIconCache>,
+    images: ResMut<'w, Assets<Image>>,
+}
+
+impl SlotIconLoader<'_> {
+    /// The image of the icon, or `None` for a tile and for an icon the game files do not have.
+    pub fn image(&mut self, icon: SlotIcon) -> Option<Handle<Image>> {
+        match icon {
+            SlotIcon::Status(id) => {
+                self.status_cache
+                    .ensure(id, &self.status_root, &mut self.images)
+            }
+            SlotIcon::Item(id) => self
+                .item_cache
+                .ensure(id, &self.item_root, &mut self.images),
+            SlotIcon::Tile(_) => None,
+        }
+    }
+}
+
+/// The fill of a slot or a row that has no image.
+pub fn tile_colour(icon: SlotIcon) -> Color {
+    match icon {
+        SlotIcon::Tile(colour) => colour,
+        SlotIcon::Status(_) | SlotIcon::Item(_) => COMMAND_TILE,
     }
 }
 
@@ -163,6 +259,15 @@ pub struct SlotCooldown {
 }
 
 #[derive(Component)]
+pub struct SlotIconImage {
+    index: usize,
+}
+
+/// The line over the bar that names the slot under the pointer.
+#[derive(Component)]
+pub struct ActionBarTip;
+
+#[derive(Component)]
 pub struct SlotCooldownText {
     index: usize,
 }
@@ -212,6 +317,13 @@ const SLOT_LABEL_MAX_WIDTH_PX: f32 = SLOT_SIZE_PX - 6.0;
 const SLOT_KEY_FONT_PX: f32 = 9.0;
 const SLOT_TIMER_FONT_PX: f32 = 11.0;
 const SLOT_CORNER_INSET_PX: f32 = 2.0;
+const SLOT_ICON_INSET_PX: f32 = 5.0;
+const TIP_FONT_PX: f32 = 12.0;
+const TIP_GAP_PX: f32 = 4.0;
+const TIP_PAD_X_PX: f32 = 8.0;
+const TIP_PAD_Y_PX: f32 = 2.0;
+/// The tint of the icon of an action the character cannot use now.
+const ICON_DIM: Color = Color::srgba(0.45, 0.45, 0.45, 0.8);
 const MENU_BUTTON_WIDTH_PX: f32 = 52.0;
 const MENU_BUTTON_FONT_PX: f32 = 12.0;
 const MENU_BUTTON_LABEL: &str = "Menu";
@@ -251,6 +363,20 @@ fn spawn_slot(bar: &mut ChildSpawnerCommands, index: usize) {
         BorderColor::all(palette::SLOT_EDGE),
     ))
     .with_children(|slot| {
+        slot.spawn((
+            SlotIconImage { index },
+            ImageNode::default(),
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(SLOT_ICON_INSET_PX),
+                top: Val::Px(SLOT_ICON_INSET_PX),
+                right: Val::Px(SLOT_ICON_INSET_PX),
+                bottom: Val::Px(SLOT_ICON_INSET_PX),
+                display: Display::None,
+                ..default()
+            },
+            Pickable::IGNORE,
+        ));
         slot.spawn((
             SlotLabel { index },
             Text::new(""),
@@ -316,13 +442,29 @@ fn spawn_bar(commands: &mut Commands) {
                 left: Val::Px(0.0),
                 bottom: Val::Px(BAR_BOTTOM_PX),
                 width: Val::Percent(100.0),
-                justify_content: JustifyContent::Center,
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                row_gap: Val::Px(TIP_GAP_PX),
                 ..default()
             },
             GlobalZIndex(BAR_Z),
             Pickable::IGNORE,
         ))
         .with_children(|root| {
+            root.spawn((
+                ActionBarTip,
+                Text::new(""),
+                Typeface::BodyStrong,
+                style::text_font(TIP_FONT_PX),
+                TextColor(palette::TITLE_TEXT),
+                Node {
+                    padding: UiRect::axes(Val::Px(TIP_PAD_X_PX), Val::Px(TIP_PAD_Y_PX)),
+                    border_radius: BorderRadius::all(Val::Px(SLOT_RADIUS_PX)),
+                    ..default()
+                },
+                BackgroundColor(Color::NONE),
+                Pickable::IGNORE,
+            ));
             root.spawn((
                 ActionBarFrame,
                 Node {
@@ -471,17 +613,19 @@ pub fn spawn_action_bar(mut commands: Commands) {
     spawn_picker(&mut commands);
 }
 
-/// The seconds until the ability of the slot is ready, or 0.
+/// The seconds until the ability or the spell of the slot is ready, or 0.
 fn cooldown_seconds(action: &SlotAction, snap: &kuluu_snapshot::SceneSnapshot, now: u32) -> u32 {
-    let SlotAction::Ability(id) = action else {
-        return 0;
+    let (timers, key) = match action {
+        SlotAction::Ability(id) => match ffxi_vocab::recast::ability_recast_id(*id) {
+            Some(group) => (&snap.ability_recasts, group),
+            None => return 0,
+        },
+        SlotAction::Spell(id) => (&snap.spell_recasts, *id),
+        SlotAction::WeaponSkill(_) | SlotAction::Item(_) | SlotAction::Command(_) => return 0,
     };
-    let Some(group) = ffxi_vocab::recast::ability_recast_id(*id) else {
-        return 0;
-    };
-    snap.ability_recasts
+    timers
         .iter()
-        .find(|(at, _)| *at == group)
+        .find(|(at, _)| *at == key)
         .map_or(0, |(_, expiry)| expiry.saturating_sub(now))
 }
 
@@ -498,17 +642,68 @@ fn timer_text(seconds: u32) -> String {
 pub fn update_action_bar(
     bar: Res<ActionBar>,
     state: Res<SceneState>,
-    mut labels: Query<(&SlotLabel, &mut Text, &mut TextColor), Without<SlotCooldownText>>,
-    mut shades: Query<(&SlotCooldown, &mut Node)>,
-    mut timers: Query<(&SlotCooldownText, &mut Text), Without<SlotLabel>>,
-    mut slots: Query<(&Hovered, &mut BorderColor), With<ActionBarSlot>>,
+    mut loader: SlotIconLoader,
+    mut labels: Query<
+        (&SlotLabel, &mut Text, &mut TextColor),
+        (Without<SlotCooldownText>, Without<ActionBarTip>),
+    >,
+    mut shades: Query<(&SlotCooldown, &mut Node), Without<SlotIconImage>>,
+    mut timers: Query<(&SlotCooldownText, &mut Text), (Without<SlotLabel>, Without<ActionBarTip>)>,
+    mut pictures: Query<(&SlotIconImage, &mut ImageNode, &mut Node), Without<SlotCooldown>>,
+    mut slots: Query<(
+        &ActionBarSlot,
+        &Hovered,
+        &mut BorderColor,
+        &mut BackgroundColor,
+    )>,
+    mut tip: Query<
+        (&mut Text, &mut BackgroundColor),
+        (
+            With<ActionBarTip>,
+            Without<SlotLabel>,
+            Without<SlotCooldownText>,
+            Without<ActionBarSlot>,
+        ),
+    >,
     mut longest: Local<HashMap<usize, u32>>,
 ) {
     let snap = &state.snapshot;
     let now = kuluu_snapshot::recast_now_unix();
+    // A slot with an image shows no name: the line over the bar names the slot under the pointer.
+    let mut has_image = [false; SLOT_COUNT];
+    for (picture, mut image, mut node) in &mut pictures {
+        let slot = bar.slots.get(picture.index).and_then(Option::as_ref);
+        let handle = slot.and_then(|action| loader.image(action.icon()));
+        let display = if handle.is_some() {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != display {
+            node.display = display;
+        }
+        let Some(handle) = handle else {
+            continue;
+        };
+        has_image[picture.index.min(SLOT_COUNT - 1)] = true;
+        if image.image != handle {
+            image.image = handle;
+        }
+        let tint = match slot {
+            Some(action) if !action.available(snap) => ICON_DIM,
+            _ => Color::WHITE,
+        };
+        if image.color != tint {
+            image.color = tint;
+        }
+    }
     for (label, mut text, mut colour) in &mut labels {
         let slot = bar.slots.get(label.index).and_then(Option::as_ref);
-        let want = slot.map(SlotAction::label).unwrap_or_default();
+        let want = if has_image[label.index.min(SLOT_COUNT - 1)] {
+            String::new()
+        } else {
+            slot.map(SlotAction::label).unwrap_or_default()
+        };
         if **text != want {
             **text = want;
         }
@@ -552,7 +747,8 @@ pub fn update_action_bar(
             **text = want;
         }
     }
-    for (hovered, mut border) in &mut slots {
+    let mut hovered_label = String::new();
+    for (slot, hovered, mut border, mut fill) in &mut slots {
         let want = BorderColor::all(if hovered.0 {
             palette::EDGE
         } else {
@@ -560,6 +756,32 @@ pub fn update_action_bar(
         });
         if *border != want {
             *border = want;
+        }
+        let action = bar.slots.get(slot.index).and_then(Option::as_ref);
+        let want_fill = match action {
+            Some(action) if !has_image[slot.index.min(SLOT_COUNT - 1)] => {
+                tile_colour(action.icon())
+            }
+            _ => palette::WELL,
+        };
+        if fill.0 != want_fill {
+            fill.0 = want_fill;
+        }
+        if let (true, Some(action)) = (hovered.0, action) {
+            hovered_label = action.label();
+        }
+    }
+    if let Ok((mut text, mut fill)) = tip.single_mut() {
+        let want_fill = if hovered_label.is_empty() {
+            Color::NONE
+        } else {
+            palette::PANEL_BG
+        };
+        if **text != hovered_label {
+            **text = hovered_label;
+        }
+        if fill.0 != want_fill {
+            fill.0 = want_fill;
         }
     }
 }

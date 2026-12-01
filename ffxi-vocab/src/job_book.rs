@@ -44,7 +44,7 @@ pub fn spells_for_job(job: u8) -> Vec<SpellEntry> {
     };
     let mut spells: Vec<SpellEntry> = SPELL_BOOK
         .iter()
-        .filter_map(|&(id, mp_cost, element, levels)| {
+        .filter_map(|&(id, mp_cost, element, _, levels)| {
             let level = *levels.get(slot)?;
             (1..=MAX_JOB_LEVEL).contains(&level).then_some(SpellEntry {
                 id,
@@ -80,9 +80,18 @@ pub fn abilities_for_job(job: u8) -> Vec<AbilityEntry> {
 
 pub fn spell(id: u16) -> Option<(u16, u8)> {
     SPELL_BOOK
-        .binary_search_by_key(&id, |&(k, _, _, _)| k)
+        .binary_search_by_key(&id, |&(k, _, _, _, _)| k)
         .ok()
         .map(|i| (SPELL_BOOK[i].1, SPELL_BOOK[i].2))
+}
+
+/// The status effect the spell gives, when the server's spell table names one.
+pub fn spell_status(id: u16) -> Option<u16> {
+    SPELL_BOOK
+        .binary_search_by_key(&id, |&(k, _, _, _, _)| k)
+        .ok()
+        .map(|i| SPELL_BOOK[i].3)
+        .filter(|status| *status != 0)
 }
 
 pub fn ability_recast_secs(id: u16) -> Option<u16> {
@@ -113,6 +122,14 @@ mod tests {
         assert_eq!((cure.level, cure.mp_cost), (1, 8));
         assert_eq!(element_name(cure.element), Some("Light"));
         assert_eq!(spells[0].level, 1);
+    }
+
+    #[test]
+    fn protect_gives_the_protect_status() {
+        const PROTECT_SPELL: u16 = 43;
+        const PROTECT_STATUS: u16 = 40;
+        assert_eq!(spell_status(PROTECT_SPELL), Some(PROTECT_STATUS));
+        assert_eq!(spell_status(CURE), None);
     }
 
     #[test]

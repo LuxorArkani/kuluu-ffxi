@@ -7,6 +7,14 @@ pub fn lookup(id: u16) -> Option<&'static str> {
         .map(|i| STATUS_NAMES[i].1)
 }
 
+/// The status effect with this name. Upper case and lower case are the same.
+pub fn id_for(name: &str) -> Option<u16> {
+    STATUS_NAMES
+        .iter()
+        .find(|(_, n)| n.eq_ignore_ascii_case(name))
+        .map(|&(id, _)| id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

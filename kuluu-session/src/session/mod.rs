@@ -3467,6 +3467,12 @@ async fn keepalive_loop(
                                             *spell_id as u16,
                                             now + std::time::Duration::from_millis(u64::from(rms)),
                                         );
+                                        const MILLIS_PER_SECOND: u32 = 1000;
+                                        let _ = event_tx.send(AgentEvent::SpellRecastStarted {
+                                            spell_id: *spell_id as u16,
+                                            expiry: kuluu_snapshot::recast_now_unix()
+                                                + rms.div_ceil(MILLIS_PER_SECOND),
+                                        });
                                     }
                                 }
                             }

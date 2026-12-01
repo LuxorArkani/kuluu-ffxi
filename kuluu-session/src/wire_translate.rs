@@ -122,6 +122,7 @@ pub fn state_to_snapshot(s: &SessionState) -> wire::SceneSnapshot {
             .map(|info| info.job_levels.to_vec())
             .unwrap_or_default(),
         skills: s.skills.clone(),
+        spell_recasts: s.spell_recasts.clone(),
         party_effects: s
             .party_effects
             .iter()

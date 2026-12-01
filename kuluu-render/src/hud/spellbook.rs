@@ -513,7 +513,11 @@ fn row_colour(state: BookState) -> Color {
     }
 }
 
-fn spawn_rows(list: &mut ChildSpawnerCommands, rows: &[BookRow]) {
+const BOOK_ICON_PX: f32 = 16.0;
+const BOOK_ICON_GAP_PX: f32 = 6.0;
+const BOOK_ICON_RADIUS_PX: f32 = 2.0;
+
+fn spawn_rows(list: &mut ChildSpawnerCommands, rows: &[BookRow], images: &[Option<Handle<Image>>]) {
     if rows.is_empty() {
         list.spawn((
             Text::new(BOOK_EMPTY_TEXT),
@@ -527,7 +531,7 @@ fn spawn_rows(list: &mut ChildSpawnerCommands, rows: &[BookRow]) {
         ));
         return;
     }
-    for row in rows {
+    for (row, image) in rows.iter().zip(images) {
         let colour = row_colour(row.state);
         let cell = |text: String, face: Typeface, colour: Color, width: Val| {
             (
@@ -556,6 +560,26 @@ fn spawn_rows(list: &mut ChildSpawnerCommands, rows: &[BookRow]) {
             BackgroundColor(Color::NONE),
         ))
         .with_children(|line| {
+            let mut picture = line.spawn((
+                Node {
+                    width: Val::Px(BOOK_ICON_PX),
+                    height: Val::Px(BOOK_ICON_PX),
+                    margin: UiRect::right(Val::Px(BOOK_ICON_GAP_PX)),
+                    flex_shrink: 0.0,
+                    border_radius: BorderRadius::all(Val::Px(BOOK_ICON_RADIUS_PX)),
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ));
+            match image {
+                Some(handle) => {
+                    picture.insert(ImageNode::new(handle.clone()));
+                }
+                None => {
+                    let tile = crate::hud::action_bar::tile_colour(row.action.icon());
+                    picture.insert(BackgroundColor(tile));
+                }
+            }
             let level = row
                 .level
                 .map_or_else(|| BOOK_NO_LEVEL.to_string(), |level| level.to_string());
@@ -655,6 +679,7 @@ pub fn spellbook_toggle_system(
 pub fn update_spellbook(
     book: Res<Spellbook>,
     state: Res<SceneState>,
+    mut loader: crate::hud::action_bar::SlotIconLoader,
     mut layers: ResMut<window::HudWindowStack>,
     mut window_q: Query<(Entity, &mut Node), With<SpellbookWindow>>,
     mut list_q: Query<(Entity, &mut ScrollPosition), With<BookList>>,
@@ -736,10 +761,14 @@ pub fn update_spellbook(
         if shown.as_ref().is_none_or(|(tab, _)| *tab != book.tab) {
             *scroll = ScrollPosition::default();
         }
+        let images: Vec<Option<Handle<Image>>> = rows
+            .iter()
+            .map(|row| loader.image(row.action.icon()))
+            .collect();
         commands
             .entity(list)
             .despawn_related::<Children>()
-            .with_children(|list| spawn_rows(list, &rows));
+            .with_children(|list| spawn_rows(list, &rows, &images));
     }
     *shown = Some((book.tab, rows));
 }

@@ -663,6 +663,12 @@ pub struct SessionState {
     #[serde(default)]
     pub skills: Vec<u16>,
 
+    /// (spell id, expiry) pairs of the client's own spell recast clock. The server sends no
+    /// spell recast list, so the clock starts when the client sends the cast. The expiry is
+    /// local-clock Unix seconds, as for `ability_recasts`.
+    #[serde(default)]
+    pub spell_recasts: Vec<(u16, u32)>,
+
     /// The status icons of the other party members, from s2c 0x076 GROUP_EFFECTS.
     #[serde(default)]
     pub party_effects: Vec<PartyEffects>,
@@ -2576,6 +2582,13 @@ impl SessionState {
                 self.skills.clone_from(skills);
                 changed
             }
+            AgentEvent::SpellRecastStarted { spell_id, expiry } => {
+                let now = kuluu_snapshot::recast_now_unix();
+                self.spell_recasts
+                    .retain(|(id, until)| id != spell_id && *until > now);
+                self.spell_recasts.push((*spell_id, *expiry));
+                true
+            }
             AgentEvent::PartyEffectsUpdated { members } => {
                 let changed = self.party_effects != *members;
                 self.party_effects.clone_from(members);
@@ -3001,6 +3014,11 @@ pub enum AgentEvent {
 
     SkillsUpdated {
         skills: Vec<u16>,
+    },
+
+    SpellRecastStarted {
+        spell_id: u16,
+        expiry: u32,
     },
 
     PartyEffectsUpdated {
