@@ -49,6 +49,8 @@ mod floor {
     pub const SPELL_ANIMATION: usize = scrape_floor(891);
     pub const SPELL_CAST_TIME: usize = scrape_floor(891);
     pub const SPELL_RECAST_TIME: usize = scrape_floor(891);
+    pub const SPELL_BOOK: usize = scrape_floor(780);
+    pub const ABILITY_BOOK: usize = scrape_floor(616);
     pub const ABILITY: usize = scrape_floor(616);
     pub const ABILITY_VALID_TARGET: usize = scrape_floor(616);
     pub const ABILITY_RECAST_ID: usize = scrape_floor(616);
@@ -305,8 +307,28 @@ fn main() -> Result<()> {
         floor::SPELL_RECAST_TIME,
     )?;
 
+    let spell_book_entries = parse_spell_book_rows(&spell_src)?;
+    write_spell_book_table(&out_dir.join("spell_book_table.rs"), &spell_book_entries)?;
+    check_scrape_count(
+        "spell book entries",
+        LSB_SPELL_LIST_SQL,
+        spell_book_entries.len(),
+        floor::SPELL_BOOK,
+    )?;
+
     let abil_src = fs::read_to_string(LSB_ABILITIES_SQL)
         .with_context(|| format!("reading {LSB_ABILITIES_SQL}"))?;
+    let ability_book_entries = parse_ability_book_rows(&abil_src)?;
+    write_ability_book_table(
+        &out_dir.join("ability_book_table.rs"),
+        &ability_book_entries,
+    )?;
+    check_scrape_count(
+        "ability book entries",
+        LSB_ABILITIES_SQL,
+        ability_book_entries.len(),
+        floor::ABILITY_BOOK,
+    )?;
     let abil_entries = parse_sql_insert_rows(&abil_src, "abilities", 0, 1)?;
     write_u16_table(
         &out_dir.join("ability_names_table.rs"),
@@ -865,6 +887,174 @@ fn is_non_message_annotation(comment: &str) -> bool {
         || low.starts_with("assumed")
         || low.starts_with("todo")
         || low.starts_with("unused")
+}
+
+/// The `jobs` column of spell_list.sql: one level byte for each job, in job id order from job 1.
+const JOB_LEVEL_BYTES: usize = 22;
+
+/// The fields of each row that `INSERT INTO <table> VALUES` gives in an LSB sql dump.
+fn sql_rows<'a>(src: &'a str, table: &str) -> Vec<Vec<&'a str>> {
+    let needle = format!("INSERT INTO `{table}` VALUES ");
+    let mut rows = Vec::new();
+    for line in src.lines() {
+        let Some(rest) = line.trim().strip_prefix(needle.as_str()) else {
+            continue;
+        };
+        let mut cursor = rest;
+        while let Some(open) = cursor.find('(') {
+            cursor = &cursor[open + 1..];
+            let Some((tuple, after)) = split_sql_tuple(cursor) else {
+                break;
+            };
+            cursor = after;
+            rows.push(split_sql_fields(tuple).into_iter().map(str::trim).collect());
+        }
+    }
+    rows
+}
+
+/// The `SET @<prefix>NAME = n;` variables of an LSB sql dump.
+fn sql_u8_vars<'a>(src: &'a str, prefix: &str) -> std::collections::HashMap<&'a str, u8> {
+    src.lines()
+        .filter_map(|line| line.trim().strip_prefix("SET "))
+        .filter_map(|rest| rest.split_once('='))
+        .filter_map(|(name, value)| {
+            let name = name.trim();
+            let value = value.trim().trim_end_matches(';').trim();
+            (name.starts_with(prefix))
+                .then(|| value.parse::<u8>().ok().map(|n| (name, n)))
+                .flatten()
+        })
+        .collect()
+}
+
+struct SpellBookRow {
+    id: u16,
+    mp_cost: u16,
+    element: u8,
+    job_levels: [u8; JOB_LEVEL_BYTES],
+}
+
+/// The `group` of a trust spell. Each job has each trust at level 1, so a trust is not a spell
+/// that a job learns.
+const SPELL_GROUP_TRUST: &str = "8";
+
+/// spell_list.sql fields: 0 spellid, 2 jobs, 3 group, 5 element, 9 mpCost.
+fn parse_spell_book_rows(src: &str) -> Result<Vec<SpellBookRow>> {
+    let elements = sql_u8_vars(src, "@ELEMENT_");
+    let mut out = Vec::new();
+    for fields in sql_rows(src, "spell_list") {
+        if fields.get(3) == Some(&SPELL_GROUP_TRUST) {
+            continue;
+        }
+        let (Some(id), Some(jobs), Some(element), Some(mp_cost)) = (
+            fields.first().and_then(|s| s.parse::<u16>().ok()),
+            fields.get(2).and_then(|s| s.strip_prefix("0x")),
+            fields.get(5),
+            fields.get(9).and_then(|s| s.parse::<u16>().ok()),
+        ) else {
+            continue;
+        };
+        if jobs.len() != JOB_LEVEL_BYTES * 2 {
+            continue;
+        }
+        let mut job_levels = [0u8; JOB_LEVEL_BYTES];
+        let mut whole = true;
+        for (index, level) in job_levels.iter_mut().enumerate() {
+            match u8::from_str_radix(&jobs[index * 2..index * 2 + 2], 16) {
+                Ok(value) => *level = value,
+                Err(_) => whole = false,
+            }
+        }
+        if !whole {
+            continue;
+        }
+        let element = elements
+            .get(element)
+            .copied()
+            .or_else(|| element.parse::<u8>().ok())
+            .unwrap_or(0);
+        out.push(SpellBookRow {
+            id,
+            mp_cost,
+            element,
+            job_levels,
+        });
+    }
+    if out.is_empty() {
+        bail!("parsed zero spell book rows: spell_list.sql format may have changed");
+    }
+    out.sort_by_key(|row| row.id);
+    Ok(out)
+}
+
+fn write_spell_book_table(out_path: &PathBuf, entries: &[SpellBookRow]) -> Result<()> {
+    let mut out = String::new();
+    out.push_str("// AUTO-GENERATED by ffxi-vocab/build.rs from spell_list.sql.\n");
+    out.push_str(
+        "// (spell id, mp cost, element, level for each job from job 1; 0 = not for the job)\n",
+    );
+    out.push_str(&format!(
+        "pub(crate) const SPELL_BOOK: &[(u16, u16, u8, [u8; {JOB_LEVEL_BYTES}])] = &[\n"
+    ));
+    for row in entries {
+        out.push_str(&format!(
+            "    ({}, {}, {}, {:?}),\n",
+            row.id, row.mp_cost, row.element, row.job_levels
+        ));
+    }
+    out.push_str("];\n");
+    fs::write(out_path, out)?;
+    Ok(())
+}
+
+struct AbilityBookRow {
+    id: u16,
+    job: u8,
+    level: u8,
+    recast_secs: u16,
+}
+
+/// abilities.sql fields: 0 abilityId, 2 job, 3 level, 5 recastTime (seconds).
+fn parse_ability_book_rows(src: &str) -> Result<Vec<AbilityBookRow>> {
+    let mut out = Vec::new();
+    for fields in sql_rows(src, "abilities") {
+        let (Some(id), Some(job), Some(level), Some(recast_secs)) = (
+            fields.first().and_then(|s| s.parse::<u16>().ok()),
+            fields.get(2).and_then(|s| s.parse::<u8>().ok()),
+            fields.get(3).and_then(|s| s.parse::<u8>().ok()),
+            fields.get(5).and_then(|s| s.parse::<u16>().ok()),
+        ) else {
+            continue;
+        };
+        out.push(AbilityBookRow {
+            id,
+            job,
+            level,
+            recast_secs,
+        });
+    }
+    if out.is_empty() {
+        bail!("parsed zero ability book rows: abilities.sql format may have changed");
+    }
+    out.sort_by_key(|row| row.id);
+    Ok(out)
+}
+
+fn write_ability_book_table(out_path: &PathBuf, entries: &[AbilityBookRow]) -> Result<()> {
+    let mut out = String::new();
+    out.push_str("// AUTO-GENERATED by ffxi-vocab/build.rs from abilities.sql.\n");
+    out.push_str("// (ability id, job, level, recast seconds)\n");
+    out.push_str("pub(crate) const ABILITY_BOOK: &[(u16, u8, u8, u16)] = &[\n");
+    for row in entries {
+        out.push_str(&format!(
+            "    ({}, {}, {}, {}),\n",
+            row.id, row.job, row.level, row.recast_secs
+        ));
+    }
+    out.push_str("];\n");
+    fs::write(out_path, out)?;
+    Ok(())
 }
 
 fn parse_spell_skill_rows(src: &str) -> Result<Vec<(u16, u8)>> {

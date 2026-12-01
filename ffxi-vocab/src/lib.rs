@@ -13,6 +13,7 @@ pub mod gil;
 pub mod item_flags;
 pub mod item_names;
 pub mod item_usable;
+pub mod job_book;
 pub mod job_names;
 pub mod key_item_names;
 pub mod magic;

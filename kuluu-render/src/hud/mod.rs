@@ -43,6 +43,7 @@ pub mod stair_debug;
 pub mod party_frame;
 pub mod self_fishing;
 pub mod shop;
+pub mod spellbook;
 pub mod stage_bar;
 pub mod status_panel;
 pub mod status_ribbon;
@@ -377,6 +378,22 @@ impl Plugin for HudPlugin {
                 chat_panel::apply_chat_window_settings.after(chat_panel::update_chat_panel),
             ),
         );
+        app.init_resource::<spellbook::Spellbook>();
+        app.add_message::<spellbook::SpellbookToggle>();
+        app.add_systems(
+            bevy::app::PreUpdate,
+            spellbook::hud_list_wheel_system.after(crate::mouse::collect_mouse_system),
+        );
+        app.add_systems(
+            Update,
+            (
+                spellbook::spellbook_toggle_system.after(action_bar::action_bar_pointer_system),
+                spellbook::spellbook_pointer_system
+                    .after(spellbook::spellbook_toggle_system)
+                    .after(window::hud_window_press_system),
+                spellbook::update_spellbook.after(spellbook::spellbook_pointer_system),
+            ),
+        );
         app.init_resource::<action_bar::ActionBar>();
         app.init_resource::<action_bar::ActionBarPicker>();
         app.add_message::<action_bar::ActionBarUse>();
@@ -690,6 +707,7 @@ pub fn add_hud_spawners<L: bevy::ecs::schedule::ScheduleLabel + Clone>(app: &mut
             bazaar_view::spawn_bazaar_view,
             status_panel::spawn_status_panel,
             action_bar::spawn_action_bar,
+            spellbook::spawn_spellbook,
             chat_panel::spawn_chat_window,
             equipment_screen::spawn_equipment_screen,
             delivery::spawn_delivery_screen,

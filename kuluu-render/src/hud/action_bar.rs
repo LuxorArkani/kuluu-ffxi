@@ -5,7 +5,6 @@
 //! This module draws the bar and its assign window and reports what the player
 //! did. The client crate keeps the bars between sessions and runs the action.
 
-use bevy::input::mouse::MouseWheel;
 use bevy::picking::events::{PointerClick, PointerDragDrop, PointerDragEnd, PointerPress};
 use bevy::picking::hover::Hovered;
 use bevy::picking::pointer::PointerButton;
@@ -169,6 +168,13 @@ pub struct SlotCooldownText {
 pub struct ActionBarMenuButton;
 
 #[derive(Component)]
+pub struct ActionBarBookButton;
+
+/// A node that the player drags to a slot to put its action there, such as a spellbook row.
+#[derive(Component, Debug, Clone)]
+pub struct SlotActionSource(pub SlotAction);
+
+#[derive(Component)]
 pub struct PickerWindow;
 
 #[derive(Component)]
@@ -206,6 +212,7 @@ const SLOT_CORNER_INSET_PX: f32 = 2.0;
 const MENU_BUTTON_WIDTH_PX: f32 = 52.0;
 const MENU_BUTTON_FONT_PX: f32 = 12.0;
 const MENU_BUTTON_LABEL: &str = "Menu";
+const BOOK_BUTTON_LABEL: &str = "Book";
 const COOLDOWN_SHADE: Color = Color::srgba(0.0, 0.0, 0.0, 0.62);
 /// A drag shorter than this does not clear the slot.
 const DRAG_CLEAR_MIN_PX: f32 = 24.0;
@@ -220,7 +227,6 @@ const PICKER_ROW_PAD_Y_PX: f32 = 3.0;
 const PICKER_TAB_FONT_PX: f32 = 12.0;
 const PICKER_TAB_GAP_PX: f32 = 4.0;
 const PICKER_TAB_BOTTOM_PX: f32 = 8.0;
-const PICKER_WHEEL_STEP_PX: f32 = 44.0;
 const PICKER_EMPTY_TEXT: &str = "Nothing to assign here.";
 const PICKER_CLEAR_LABEL: &str = "Clear slot";
 
@@ -332,32 +338,37 @@ fn spawn_bar(commands: &mut Commands) {
                 for index in 0..SLOT_COUNT {
                     spawn_slot(bar, index);
                 }
-                bar.spawn((
-                    ActionBarMenuButton,
-                    Hovered::default(),
-                    Node {
-                        width: Val::Px(MENU_BUTTON_WIDTH_PX),
-                        height: Val::Px(SLOT_SIZE_PX),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        border: UiRect::all(Val::Px(1.0)),
-                        border_radius: BorderRadius::all(Val::Px(SLOT_RADIUS_PX)),
-                        ..default()
-                    },
-                    BackgroundColor(palette::TITLE_BAR_BG),
-                    BorderColor::all(palette::SLOT_EDGE),
-                ))
-                .with_children(|button| {
-                    button.spawn((
-                        Text::new(MENU_BUTTON_LABEL),
-                        Typeface::Heading,
-                        style::text_font(MENU_BUTTON_FONT_PX),
-                        TextColor(palette::TITLE_TEXT),
-                        Pickable::IGNORE,
-                    ));
-                });
+                spawn_bar_button(bar, ActionBarBookButton, BOOK_BUTTON_LABEL);
+                spawn_bar_button(bar, ActionBarMenuButton, MENU_BUTTON_LABEL);
             });
         });
+}
+
+fn spawn_bar_button(bar: &mut ChildSpawnerCommands, marker: impl Bundle, label: &str) {
+    bar.spawn((
+        marker,
+        Hovered::default(),
+        Node {
+            width: Val::Px(MENU_BUTTON_WIDTH_PX),
+            height: Val::Px(SLOT_SIZE_PX),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border: UiRect::all(Val::Px(1.0)),
+            border_radius: BorderRadius::all(Val::Px(SLOT_RADIUS_PX)),
+            ..default()
+        },
+        BackgroundColor(palette::TITLE_BAR_BG),
+        BorderColor::all(palette::SLOT_EDGE),
+    ))
+    .with_children(|button| {
+        button.spawn((
+            Text::new(label),
+            Typeface::Heading,
+            style::text_font(MENU_BUTTON_FONT_PX),
+            TextColor(palette::TITLE_TEXT),
+            Pickable::IGNORE,
+        ));
+    });
 }
 
 fn spawn_picker(commands: &mut Commands) {
@@ -404,6 +415,8 @@ fn spawn_picker(commands: &mut Commands) {
                     });
                     p.spawn((
                         PickerList,
+                        crate::hud::spellbook::HudScrollList,
+                        bevy::ui::RelativeCursorPosition::default(),
                         ScrollPosition::default(),
                         Node {
                             flex_direction: FlexDirection::Column,
@@ -590,6 +603,9 @@ pub fn action_bar_pointer_system(
     frames: Query<(), With<ActionBarFrame>>,
     slots: Query<(&ActionBarSlot, &Hovered)>,
     menu_buttons: Query<(), With<ActionBarMenuButton>>,
+    book_buttons: Query<(), With<ActionBarBookButton>>,
+    sources: Query<&SlotActionSource>,
+    mut book: MessageWriter<crate::hud::spellbook::SpellbookToggle>,
     mut bar: ResMut<ActionBar>,
     mut picker: ResMut<ActionBarPicker>,
     mut capture: ResMut<HudDragCapture>,
@@ -607,6 +623,10 @@ pub fn action_bar_pointer_system(
     for click in clicks.read() {
         if click.button == PointerButton::Primary && menu_buttons.contains(click.entity) {
             menu.write(CommandMenuRequested);
+            continue;
+        }
+        if click.button == PointerButton::Primary && book_buttons.contains(click.entity) {
+            book.write(crate::hud::spellbook::SpellbookToggle);
             continue;
         }
         let Some((slot, _)) = slot_of(click.entity, &parents, &slots) else {
@@ -628,8 +648,13 @@ pub fn action_bar_pointer_system(
         if drop.button != PointerButton::Primary {
             continue;
         }
-        let from = slot_of(drop.dropped, &parents, &slots);
         let to = slot_of(drop.entity, &parents, &slots);
+        // An entry that comes from a list, such as a spellbook row, fills the slot.
+        if let (Ok(source), Some((to, _))) = (sources.get(drop.dropped), to) {
+            bar.slots[to] = Some(source.0.clone());
+            continue;
+        }
+        let from = slot_of(drop.dropped, &parents, &slots);
         if let (Some((from, _)), Some((to, _))) = (from, to) {
             if from != to {
                 bar.slots.swap(from, to);
@@ -798,25 +823,17 @@ pub fn update_action_bar_picker(
 pub fn action_bar_picker_pointer_system(
     mut clicks: MessageReader<PointerClick>,
     mut closes: MessageReader<HudWindowCloseRequested>,
-    mut wheel: MessageReader<MouseWheel>,
-    windows: Query<&Hovered, With<PickerWindow>>,
     window_ids: Query<(), With<PickerWindow>>,
     rows: Query<&PickerRow>,
     tab_buttons: Query<&PickerTabButton>,
     clear_buttons: Query<(), With<PickerClear>>,
-    mut lists: Query<&mut ScrollPosition, With<PickerList>>,
     mut bar: ResMut<ActionBar>,
     mut picker: ResMut<ActionBarPicker>,
 ) {
     if closes.read().any(|close| window_ids.contains(close.window)) {
         picker.slot = None;
     }
-    let notches: f32 = wheel.read().map(|event| event.y).sum();
-    if notches != 0.0 && windows.iter().any(|hovered| hovered.0) {
-        for mut scroll in &mut lists {
-            scroll.y = (scroll.y - notches * PICKER_WHEEL_STEP_PX).max(0.0);
-        }
-    }
+
     for click in clicks.read() {
         if click.button != PointerButton::Primary {
             continue;
