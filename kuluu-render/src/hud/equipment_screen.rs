@@ -4,6 +4,7 @@ use crate::hud::item_dat_root::{ItemDatRoot, ItemIconCache};
 use crate::hud::item_ui::{self, framed_box, text_font, theme, transparent_placeholder};
 use crate::hud::status_panel;
 use crate::hud::window::{self, palette};
+use crate::hud::window_focus::{WindowFamily, WindowFocus};
 use crate::input_mode::{InputMode, MenuKind};
 use crate::snapshot::SceneState;
 use crate::ui_font::Typeface;
@@ -115,6 +116,8 @@ fn screen_state(mode: &InputMode) -> ScreenState {
 }
 
 const WINDOW_TITLE: &str = "Equipment";
+/// Where the Equipment window opens from the centre: to the right, clear of the Items window.
+const WINDOW_OFFSET: Vec2 = Vec2::new(190.0, 0.0);
 const WINDOW_COLUMN_GAP_PX: f32 = 16.0;
 const WINDOW_STATUS_WIDTH_PX: f32 = 236.0;
 const WINDOW_STORAGE_WIDTH_PX: f32 = 210.0;
@@ -151,11 +154,16 @@ fn spawn_equipment_window(commands: &mut Commands, placeholder: Handle<Image>) {
             window::centring_container(),
         ))
         .with_children(|screen| {
+            let (mut frame, frame_bg, frame_border) = window::window_frame();
+            frame.left = Val::Px(WINDOW_OFFSET.x);
+            frame.top = Val::Px(WINDOW_OFFSET.y);
             screen
                 .spawn((
-                    window::HudWindow::default(),
-                    crate::hud::menu::MenuLevelWindow,
-                    window::window_frame(),
+                    window::HudWindow::at(WINDOW_OFFSET),
+                    WindowFamily::Equipment,
+                    frame,
+                    frame_bg,
+                    frame_border,
                 ))
                 .with_children(|win| {
                     window::spawn_title_bar(
@@ -546,8 +554,12 @@ pub(crate) fn update_equipment_screen(
         ),
     >,
     mut cell_q: Query<(&EquipCellFrame, &mut BorderColor, &mut BackgroundColor)>,
+    windows: Option<Res<WindowFocus>>,
 ) {
-    let st = screen_state(&mode);
+    // Without the focus, the window draws from the state it waits in.
+    let waiting = windows.and_then(|w| w.view(WindowFamily::Equipment, &mode));
+    let mode: &InputMode = waiting.as_ref().unwrap_or(&mode);
+    let st = screen_state(mode);
     let (selected_slot, storage_active, storage_cursor) = match st {
         ScreenState::Closed => {
             if let Ok(mut node) = root_q.single_mut() {

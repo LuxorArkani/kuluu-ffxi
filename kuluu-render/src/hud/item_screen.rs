@@ -10,6 +10,7 @@ use crate::hud::item_ui::{self, cursor_prefix, framed_box, text_font, theme};
 use crate::hud::list_view;
 use crate::hud::menu::{self, DynamicMenuRow, MenuRowActivated};
 use crate::hud::window::{self, palette};
+use crate::hud::window_focus::{WindowFamily, WindowFocus};
 use crate::input_mode::{InputMode, MenuKind, MenuLevel, MenuStack};
 use crate::snapshot::SceneState;
 use crate::ui_font::Typeface;
@@ -339,7 +340,7 @@ fn row_item_no(rows: &[DynamicMenuRow], idx: usize) -> Option<u16> {
 const WINDOW_TITLE: &str = "Items";
 /// Where the Items window opens from the centre: to the left, so the item's own menu, which opens
 /// in the centre, sits beside it.
-const WINDOW_OFFSET: Vec2 = Vec2::new(-300.0, 0.0);
+const WINDOW_OFFSET: Vec2 = Vec2::new(-310.0, 0.0);
 const WINDOW_COLUMN_GAP_PX: f32 = 14.0;
 const WINDOW_SECTION_GAP_PX: f32 = 10.0;
 const WINDOW_SECTION_PAD_PX: f32 = 8.0;
@@ -361,7 +362,7 @@ fn spawn_item_window(commands: &mut Commands, placeholder: Handle<Image>) {
             screen
                 .spawn((
                     window::HudWindow::at(WINDOW_OFFSET),
-                    menu::MenuLevelWindow,
+                    WindowFamily::Items,
                     frame,
                     bg,
                     border,
@@ -741,6 +742,7 @@ pub fn option_label(id: SortOptionId) -> &'static str {
 /// submenu takes its screen slot while open.
 pub(crate) fn update_item_screen_layout(
     mode: Res<InputMode>,
+    windows: Option<Res<WindowFocus>>,
     mut focus: ResMut<ItemMenuFocus>,
     mut root_q: Query<&mut Node, (With<ItemWindowRoot>, Without<ItemOptionsRoot>)>,
     mut options_q: Query<
@@ -770,6 +772,9 @@ pub(crate) fn update_item_screen_layout(
         ),
     >,
 ) {
+    // Without the focus, the window draws from the state it waits in.
+    let waiting = windows.and_then(|w| w.view(WindowFamily::Items, &mode));
+    let mode: &InputMode = waiting.as_ref().unwrap_or(&mode);
     let screen_mode = item_screen_mode(&mode);
     let open = screen_mode.is_some();
     if let Ok(mut node) = root_q.single_mut() {
@@ -796,6 +801,7 @@ pub(crate) fn update_item_screen_layout(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn update_item_screen(
     mode: Res<InputMode>,
+    windows: Option<Res<WindowFocus>>,
     state: Res<SceneState>,
     sort: Res<SortOptions>,
     bindings: Res<crate::keybinds::Bindings>,
@@ -815,6 +821,9 @@ pub(crate) fn update_item_screen(
         (Without<ItemText>, Without<ItemListRow>),
     >,
 ) {
+    // Without the focus, the window draws from the state it waits in.
+    let waiting = windows.and_then(|w| w.view(WindowFamily::Items, &mode));
+    let mode: &InputMode = waiting.as_ref().unwrap_or(&mode);
     let Some(screen_mode) = item_screen_mode(&mode) else {
         return;
     };
@@ -917,6 +926,7 @@ pub(crate) fn update_item_screen(
 /// The list's scrollbar: thumb top/height are the viewport's share of the list.
 pub(crate) fn update_item_scrollbar(
     mode: Res<InputMode>,
+    windows: Option<Res<WindowFocus>>,
     state: Res<SceneState>,
     sort: Res<SortOptions>,
     active_bag: Res<ItemScreenContainer>,
@@ -924,6 +934,9 @@ pub(crate) fn update_item_scrollbar(
     mut track_q: Query<&mut Node, (With<ItemScrollTrack>, Without<ItemScrollThumb>)>,
     mut thumb_q: Query<&mut Node, (With<ItemScrollThumb>, Without<ItemScrollTrack>)>,
 ) {
+    // Without the focus, the window draws from the state it waits in.
+    let waiting = windows.and_then(|w| w.view(WindowFamily::Items, &mode));
+    let mode: &InputMode = waiting.as_ref().unwrap_or(&mode);
     let Some(screen_mode) = item_screen_mode(&mode) else {
         return;
     };
@@ -1105,12 +1118,16 @@ pub(crate) fn item_row_mouse_click_system(
 /// disjoint from the window's text/icon queries.
 pub(crate) fn update_bag_tabs(
     mode: Res<InputMode>,
+    windows: Option<Res<WindowFocus>>,
     state: Res<SceneState>,
     active_bag: Res<ItemScreenContainer>,
     mut strip_q: Query<&mut Node, (With<BagTabRow>, Without<BagTab>)>,
     mut tab_q: Query<(&BagTab, &mut Node, &mut BackgroundColor), Without<BagTabRow>>,
     mut text_q: Query<(&BagTabText, &mut Text, &mut TextColor)>,
 ) {
+    // Without the focus, the window draws from the state it waits in.
+    let waiting = windows.and_then(|w| w.view(WindowFamily::Items, &mode));
+    let mode: &InputMode = waiting.as_ref().unwrap_or(&mode);
     if !items_open(&mode) {
         return;
     }

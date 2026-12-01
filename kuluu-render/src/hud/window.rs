@@ -80,9 +80,23 @@ pub struct HudWindowCloseRequested {
     pub window: Entity,
 }
 
+/// The primary button went down on this window.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HudWindowPressed {
+    pub window: Entity,
+}
+
 #[derive(Resource, Debug)]
 pub struct HudWindowStack {
     top: i32,
+}
+
+impl HudWindowStack {
+    /// The layer that puts a window in front of each other window.
+    pub fn raise(&mut self) -> i32 {
+        self.top += 1;
+        self.top
+    }
 }
 
 impl Default for HudWindowStack {
@@ -195,6 +209,7 @@ pub fn hud_window_press_system(
     mut stack: ResMut<HudWindowStack>,
     mut capture: ResMut<HudDragCapture>,
     mut close: MessageWriter<HudWindowCloseRequested>,
+    mut pressed: MessageWriter<HudWindowPressed>,
     mut commands: Commands,
 ) {
     let mut raised = HashSet::<Entity>::default();
@@ -211,6 +226,7 @@ pub fn hud_window_press_system(
         if raised.insert(window) {
             stack.top += 1;
             commands.entity(window).insert(GlobalZIndex(stack.top));
+            pressed.write(HudWindowPressed { window });
         }
         let on_close = chain.iter().any(|e| close_buttons.contains(*e));
         if on_close && closed.insert(window) {

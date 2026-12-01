@@ -53,6 +53,7 @@ pub mod treasure_pool;
 pub mod vana_clock;
 pub mod weather_icon;
 pub mod window;
+pub mod window_focus;
 pub mod zone_flash;
 
 use bevy::picking::{events::PointerPress, pointer::PointerButton};
@@ -344,6 +345,24 @@ impl Plugin for HudPlugin {
 
         app.add_message::<menu::MenuRowActivated>();
         app.add_message::<window::HudWindowCloseRequested>();
+        app.add_message::<window::HudWindowPressed>();
+        app.init_resource::<window_focus::WindowFocus>();
+        app.add_systems(
+            bevy::app::PreUpdate,
+            window_focus::window_focus_key_system.after(bevy::input::InputSystems),
+        );
+        app.add_systems(
+            Update,
+            (
+                window_focus::window_focus_pointer_system.after(window::hud_window_press_system),
+                window_focus::window_focus_raise_system
+                    .after(window_focus::window_focus_pointer_system),
+            ),
+        );
+        app.add_systems(
+            bevy::app::PostUpdate,
+            window_focus::window_focus_step_back_system,
+        );
         app.init_resource::<window::HudWindowStack>();
         app.init_resource::<crate::mouse::HudDragCapture>();
         app.add_systems(
