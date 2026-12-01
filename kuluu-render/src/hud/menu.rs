@@ -1104,10 +1104,15 @@ fn spawn_pane_column(parent: &mut ChildSpawnerCommands) {
         });
 }
 
-/// The close button of the list window steps back one menu level, as the cancel key does.
+/// A window that shows one menu level, such as the Equipment window. Its close button steps back
+/// one level.
+#[derive(Component)]
+pub struct MenuLevelWindow;
+
+/// The close button of a menu window steps back one menu level, as the cancel key does.
 pub fn menu_window_close_system(
     mut requests: MessageReader<crate::hud::window::HudWindowCloseRequested>,
-    panes: Query<(), With<MainMenuPane>>,
+    panes: Query<(), Or<(With<MainMenuPane>, With<MenuLevelWindow>)>>,
     mut mode: ResMut<InputMode>,
 ) {
     if !requests

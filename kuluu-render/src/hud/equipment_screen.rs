@@ -3,8 +3,10 @@ use bevy::prelude::*;
 use crate::hud::item_dat_root::{ItemDatRoot, ItemIconCache};
 use crate::hud::item_ui::{self, framed_box, text_font, theme, transparent_placeholder};
 use crate::hud::status_panel;
+use crate::hud::window::{self, palette};
 use crate::input_mode::{InputMode, MenuKind};
 use crate::snapshot::SceneState;
+use crate::ui_font::Typeface;
 
 use crate::equip_slot::EquipmentIndex;
 
@@ -112,8 +114,255 @@ fn screen_state(mode: &InputMode) -> ScreenState {
     }
 }
 
+const WINDOW_TITLE: &str = "Equipment";
+const WINDOW_COLUMN_GAP_PX: f32 = 16.0;
+const WINDOW_STATUS_WIDTH_PX: f32 = 236.0;
+const WINDOW_STORAGE_WIDTH_PX: f32 = 210.0;
+const WINDOW_SECTION_GAP_PX: f32 = 10.0;
+const WINDOW_SECTION_PAD_PX: f32 = 8.0;
+
+fn spawn_window_text(
+    p: &mut ChildSpawnerCommands,
+    role: EquipRole,
+    size: f32,
+    typeface: Typeface,
+    shown: bool,
+) {
+    p.spawn((
+        EquipText(role),
+        typeface,
+        Text::new(""),
+        text_font(size),
+        TextColor(palette::TEXT),
+        Node {
+            display: if shown { Display::Flex } else { Display::None },
+            ..default()
+        },
+    ));
+}
+
+/// The Equipment screen as one window: the slots and the character's numbers side by side, the
+/// list of items for a slot at the right while the player picks one, and the item detail below.
+fn spawn_equipment_window(commands: &mut Commands, placeholder: Handle<Image>) {
+    commands
+        .spawn((
+            crate::components::InGameEntity,
+            EquipScreenRoot,
+            window::centring_container(),
+        ))
+        .with_children(|screen| {
+            screen
+                .spawn((
+                    window::HudWindow::default(),
+                    crate::hud::menu::MenuLevelWindow,
+                    window::window_frame(),
+                ))
+                .with_children(|win| {
+                    window::spawn_title_bar(
+                        win,
+                        (
+                            Text::new(WINDOW_TITLE),
+                            text_font(14.0),
+                            TextColor(palette::TITLE_TEXT),
+                        ),
+                    );
+                    win.spawn(Node {
+                        flex_direction: FlexDirection::Row,
+                        column_gap: Val::Px(WINDOW_COLUMN_GAP_PX),
+                        align_items: AlignItems::FlexStart,
+                        ..default()
+                    })
+                    .with_children(|body| {
+                        body.spawn(Node {
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(6.0),
+                            ..default()
+                        })
+                        .with_children(|col| {
+                            spawn_window_text(col, EquipRole::Header, 13.0, Typeface::Body, true);
+                            col.spawn(Node {
+                                flex_direction: FlexDirection::Column,
+                                row_gap: Val::Px(4.0),
+                                ..default()
+                            })
+                            .with_children(|grid| {
+                                for row in EQUIP_GRID.iter() {
+                                    grid.spawn(Node {
+                                        flex_direction: FlexDirection::Row,
+                                        column_gap: Val::Px(4.0),
+                                        ..default()
+                                    })
+                                    .with_children(|line| {
+                                        for &slot in row.iter() {
+                                            spawn_cell(line, slot, placeholder.clone());
+                                        }
+                                    });
+                                }
+                            });
+                        });
+                        body.spawn(Node {
+                            flex_direction: FlexDirection::Column,
+                            width: Val::Px(WINDOW_STATUS_WIDTH_PX),
+                            row_gap: Val::Px(2.0),
+                            ..default()
+                        })
+                        .with_children(|col| {
+                            spawn_text(col, EquipRole::StatusName, 14.0, theme::TITLE);
+                            spawn_text(col, EquipRole::StatusVitals, 13.0, theme::TEXT);
+                            spawn_text(col, EquipRole::StatusILvl, 12.0, theme::MUTED);
+                            for i in 0..status_panel::PRIMARY_ATTRS.len() {
+                                spawn_text(col, EquipRole::StatusAttr(i), 13.0, theme::TEXT);
+                            }
+                            spawn_text(col, EquipRole::StatusCombat, 13.0, theme::TEXT);
+                        });
+                        body.spawn((
+                            EquipStorageBox,
+                            BorderColor::all(palette::SLOT_EDGE),
+                            Node {
+                                flex_direction: FlexDirection::Column,
+                                width: Val::Px(WINDOW_STORAGE_WIDTH_PX),
+                                row_gap: Val::Px(2.0),
+                                padding: UiRect::left(Val::Px(WINDOW_COLUMN_GAP_PX)),
+                                border: UiRect::left(Val::Px(1.0)),
+                                ..default()
+                            },
+                        ))
+                        .with_children(|col| {
+                            spawn_window_text(
+                                col,
+                                EquipRole::StorageTitle,
+                                13.0,
+                                Typeface::Heading,
+                                true,
+                            );
+                            for i in 0..STORAGE_ROWS {
+                                spawn_window_text(
+                                    col,
+                                    EquipRole::StorageRow(i),
+                                    13.0,
+                                    Typeface::Body,
+                                    false,
+                                );
+                            }
+                        });
+                    });
+                    win.spawn((
+                        BorderColor::all(palette::SLOT_EDGE),
+                        Node {
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(2.0),
+                            margin: UiRect::top(Val::Px(WINDOW_SECTION_GAP_PX)),
+                            padding: UiRect::top(Val::Px(WINDOW_SECTION_PAD_PX)),
+                            border: UiRect::top(Val::Px(1.0)),
+                            ..default()
+                        },
+                    ))
+                    .with_children(|detail| {
+                        detail
+                            .spawn(Node {
+                                flex_direction: FlexDirection::Row,
+                                align_items: AlignItems::Center,
+                                column_gap: Val::Px(6.0),
+                                ..default()
+                            })
+                            .with_children(|head| {
+                                head.spawn((
+                                    EquipIcon(IconSlot::Detail),
+                                    Node {
+                                        width: Val::Px(32.0),
+                                        height: Val::Px(32.0),
+                                        display: Display::None,
+                                        ..default()
+                                    },
+                                    ImageNode::new(placeholder.clone()),
+                                ));
+                                spawn_window_text(
+                                    head,
+                                    EquipRole::DetailName,
+                                    15.0,
+                                    Typeface::BodyStrong,
+                                    true,
+                                );
+                            });
+                        for i in 0..DETAIL_ROWS {
+                            spawn_window_text(
+                                detail,
+                                EquipRole::DetailRow(i),
+                                13.0,
+                                Typeface::Body,
+                                false,
+                            );
+                        }
+                    });
+                });
+        });
+}
+
+/// The pointer on the Equipment window: the slot under it takes the cursor, and a press on a
+/// slot or on a row of the item list confirms it.
+pub(crate) fn equipment_mouse_system(
+    mut mode: ResMut<InputMode>,
+    mut overs: MessageReader<bevy::picking::events::PointerOver>,
+    mut presses: MessageReader<bevy::picking::events::PointerPress>,
+    parents: Query<&ChildOf>,
+    cells: Query<&EquipCellFrame>,
+    texts: Query<&EquipText>,
+    dynamic: Res<crate::hud::menu::DynamicMenu>,
+    mut activated: MessageWriter<crate::hud::menu::MenuRowActivated>,
+) {
+    use bevy::picking::pointer::PointerButton;
+    let cell_of = |entity: Entity| {
+        std::iter::once(entity)
+            .chain(parents.iter_ancestors(entity))
+            .find_map(|e| cells.get(e).ok().map(|cell| cell.0))
+    };
+    let hovered = overs.read().filter_map(|over| cell_of(over.entity)).last();
+    let pressed: Vec<Entity> = presses
+        .read()
+        .filter(|press| press.button == PointerButton::Primary)
+        .map(|press| press.entity)
+        .collect();
+    if !crate::hud::menu::root_grouped() {
+        return;
+    }
+    match screen_state(&mode) {
+        ScreenState::Closed => {}
+        ScreenState::SlotPicker { selected_slot } => {
+            if let Some(slot) = hovered.filter(|slot| *slot != selected_slot) {
+                if let InputMode::Menu(stack) = &mut *mode {
+                    if let Some(level) = stack.current_mut() {
+                        level.cursor = slot as usize;
+                    }
+                }
+            }
+            if let Some(slot) = pressed.iter().find_map(|entity| cell_of(*entity)) {
+                activated.write(crate::hud::menu::MenuRowActivated {
+                    slot: slot as usize,
+                });
+            }
+        }
+        ScreenState::StoragePicker { storage_cursor, .. } => {
+            let total = dynamic.rows.len();
+            let start = storage_cursor
+                .saturating_sub(STORAGE_ROWS / 2)
+                .min(total.saturating_sub(STORAGE_ROWS));
+            let row = pressed.iter().find_map(|entity| match texts.get(*entity) {
+                Ok(EquipText(EquipRole::StorageRow(i))) => Some(start + i),
+                _ => None,
+            });
+            if let Some(row) = row.filter(|row| *row < total) {
+                activated.write(crate::hud::menu::MenuRowActivated { slot: row });
+            }
+        }
+    }
+}
+
 pub(crate) fn spawn_equipment_screen(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let placeholder = transparent_placeholder(&mut images);
+    if crate::hud::menu::root_grouped() {
+        spawn_equipment_window(&mut commands, placeholder);
+        return;
+    }
 
     commands
         .spawn((
@@ -416,18 +665,21 @@ pub(crate) fn update_equipment_screen(
 
     for (cell, mut border, mut bg) in cell_q.iter_mut() {
         let focused = cell.0 == selected_slot;
-        let want_border = if focused {
-            theme::CURSOR
-        } else {
-            theme::CELL_EDGE
+        let windowed = crate::hud::menu::root_grouped();
+        let want_border = match (windowed, focused) {
+            (true, true) => palette::EDGE,
+            (true, false) => palette::SLOT_EDGE,
+            (false, true) => theme::CURSOR,
+            (false, false) => theme::CELL_EDGE,
         };
         if border.left != want_border {
             *border = BorderColor::all(want_border);
         }
-        let want_bg = if focused {
-            theme::CURSOR_BG
-        } else {
-            theme::CELL_BG
+        let want_bg = match (windowed, focused) {
+            (true, true) => palette::SELECT_BG,
+            (true, false) => palette::WELL,
+            (false, true) => theme::CURSOR_BG,
+            (false, false) => theme::CELL_BG,
         };
         if bg.0 != want_bg {
             bg.0 = want_bg;

@@ -33,6 +33,8 @@ pub mod palette {
     /// The fill of a value pill, an item slot and the scrollbar track.
     pub const WELL: Color = Color::srgb(0.122, 0.129, 0.141);
     pub const SCROLL_THUMB: Color = Color::srgb(0.553, 0.565, 0.600);
+    /// The edge of an item slot, and the rule between the parts of a window.
+    pub const SLOT_EDGE: Color = Color::srgb(0.333, 0.345, 0.373);
 }
 
 /// Windows stack above the grouped command panel.

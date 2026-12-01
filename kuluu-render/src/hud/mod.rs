@@ -357,6 +357,11 @@ impl Plugin for HudPlugin {
             )
                 .chain(),
         );
+        app.add_systems(
+            Update,
+            equipment_screen::equipment_mouse_system
+                .before(equipment_screen::update_equipment_screen),
+        );
         app.add_message::<item_detail::InventorySortRequested>();
         app.add_message::<dialog::DialogChoiceActivated>();
         app.add_message::<quick_action::QuickActionActivated>();
