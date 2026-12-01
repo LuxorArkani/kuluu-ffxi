@@ -593,6 +593,7 @@ pub fn handle_input_system(
     mut walk_mode: ResMut<kuluu_render::combat_stance::WalkMode>,
     mut tab_stack: ResMut<TabCycleStack>,
     mut hud_capture: HudCaptureParams,
+    mut was_world: Local<bool>,
 ) {
     let camera_mode = &mut camera.mode;
     let chase = &mut camera.chase;
@@ -649,7 +650,11 @@ pub fn handle_input_system(
         }
     }
 
-    if !matches!(*mode, InputMode::World) {
+    // A key that closed a dialog or a window on this frame is not a key for the world also. Without
+    // this, the cancel key that closes a dialog clears the target on the same frame.
+    let entered_world = !*was_world;
+    *was_world = matches!(*mode, InputMode::World);
+    if !*was_world {
         return;
     }
 
@@ -689,7 +694,7 @@ pub fn handle_input_system(
     );
     let target_pinned = kuluu_render::suppresses_retarget(engaged, lock_on);
 
-    if !target_pinned && just(Action::ClearTarget) {
+    if !target_pinned && !entered_world && just(Action::ClearTarget) {
         // With no target to clear, the key opens the grouped command panel.
         if target.id.is_none() && kuluu_render::hud::menu::root_grouped() {
             *mode = InputMode::Menu(MenuStack::root());

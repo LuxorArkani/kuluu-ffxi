@@ -70,20 +70,28 @@ pub fn spawn_target_pointer(mut commands: Commands) {
         .with_children(|pointer| {
             let middle = BOX_WIDTH_PX / 2.0;
             // The two wings make a V over the gem.
-            for (side, angle) in [(-1.0, WING_ANGLE_RAD), (1.0, -WING_ANGLE_RAD)] {
-                let reach = WING_LENGTH_PX / 2.0 * WING_ANGLE_RAD.cos();
-                pointer.spawn(part(
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: Val::Px(middle + side * reach - WING_LENGTH_PX / 2.0),
-                        top: Val::Px(WING_TOP_PX),
-                        width: Val::Px(WING_LENGTH_PX),
-                        height: Val::Px(WING_THICKNESS_PX),
-                        border: UiRect::all(Val::Px(EDGE_PX)),
-                        ..default()
-                    },
-                    angle,
+            // The two dark wings come first and the two fills come after them, so that the edge
+            // of one wing does not make a line across the fill of the other wing.
+            let wings = [(-1.0, WING_ANGLE_RAD), (1.0, -WING_ANGLE_RAD)];
+            let reach = WING_LENGTH_PX / 2.0 * WING_ANGLE_RAD.cos();
+            let wing = |side: f32, inset: f32| Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(middle + side * reach - WING_LENGTH_PX / 2.0 + inset),
+                top: Val::Px(WING_TOP_PX + inset),
+                width: Val::Px(WING_LENGTH_PX - 2.0 * inset),
+                height: Val::Px(WING_THICKNESS_PX - 2.0 * inset),
+                ..default()
+            };
+            for (side, angle) in wings {
+                pointer.spawn((
+                    wing(side, 0.0),
+                    BackgroundColor(EDGE),
+                    UiTransform::from_rotation(Rot2::radians(angle)),
+                    Pickable::IGNORE,
                 ));
+            }
+            for (side, angle) in wings {
+                pointer.spawn(part(wing(side, EDGE_PX), angle));
             }
             pointer.spawn(part(
                 Node {

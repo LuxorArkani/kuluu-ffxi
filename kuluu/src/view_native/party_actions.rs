@@ -133,7 +133,14 @@ fn grouped_modes_system(
                 *mode = InputMode::World;
                 return;
             };
-            if scene.snapshot.self_char_id != Some(id) {
+            // The context menu is the menu of a player. Each other kind of target keeps the
+            // quick menu.
+            let is_player =
+                scene.snapshot.self_char_id == Some(id)
+                    || scene.snapshot.entities.iter().any(|entity| {
+                        entity.id == id && entity.kind == kuluu_snapshot::EntityKind::Pc
+                    });
+            if !is_player {
                 return;
             }
             let centre = windows.single().map(|window| window.size() / 2.0).ok();
