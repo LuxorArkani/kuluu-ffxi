@@ -46,6 +46,8 @@ const TITLE_FONT_PX: f32 = 22.0;
 const FRAME_PAD_X_PX: f32 = 14.0;
 const FRAME_PAD_Y_PX: f32 = 12.0;
 const FRAME_RADIUS_PX: f32 = 8.0;
+/// The width of the edge that `style::window_frame` gives a window.
+const FRAME_BORDER_PX: f32 = 1.0;
 const CLOSE_SIZE_PX: f32 = 22.0;
 const CLOSE_RADIUS_PX: f32 = 3.0;
 const CLOSE_FONT_PX: f32 = 13.0;
@@ -168,7 +170,7 @@ pub fn spawn_title_bar(parent: &mut ChildSpawnerCommands, title: impl Bundle) {
                 },
                 padding: UiRect::axes(Val::Px(FRAME_PAD_X_PX), Val::Px(TITLE_BAR_PAD_Y_PX)),
                 border: UiRect::bottom(Val::Px(1.0)),
-                border_radius: BorderRadius::top(Val::Px(FRAME_RADIUS_PX)),
+                border_radius: BorderRadius::top(Val::Px(FRAME_RADIUS_PX - FRAME_BORDER_PX)),
                 ..default()
             },
         ))

@@ -326,6 +326,22 @@ pub struct TargetWindow;
 #[derive(Component)]
 pub struct TargetBody;
 
+/// A text of the target window. Each text stays while the window lives, so a new value does not
+/// move the layout.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetPart {
+    Name,
+    Side,
+    HpText,
+    Range,
+}
+
+#[derive(Component)]
+pub struct TargetHpBar;
+
+#[derive(Component)]
+pub struct TargetHpFill;
+
 #[derive(Component)]
 pub struct FocusWindow;
 
@@ -352,8 +368,9 @@ const PARTY_RIGHT_PX: f32 = 8.0;
 /// The party window opens over the target panel at the bottom right.
 const PARTY_BOTTOM_PX: f32 = 130.0;
 const PARTY_WIDTH_PX: f32 = 250.0;
-const PARTY_RADIUS_PX: f32 = 8.0;
-const PARTY_OPACITY: f32 = 0.88;
+pub(crate) const SLIM_RADIUS_PX: f32 = 8.0;
+pub(crate) const SLIM_BORDER_PX: f32 = 1.0;
+pub(crate) const SLIM_OPACITY: f32 = 0.88;
 const HEADER_PAD_X_PX: f32 = 8.0;
 const HEADER_PAD_Y_PX: f32 = 2.0;
 const HEADER_FONT_PX: f32 = 12.0;
@@ -412,7 +429,13 @@ fn hp_colour(pct: u8) -> Color {
     }
 }
 
-fn spawn_slim_header(window: &mut ChildSpawnerCommands, title: &str, hint: Option<PartyHint>) {
+/// The header of a slim window: the title on the left and one changing text on the right. The
+/// header moves the window.
+pub(crate) fn spawn_slim_header<B: Bundle>(
+    window: &mut ChildSpawnerCommands,
+    title: &str,
+    hint: Option<B>,
+) {
     window
         .spawn((
             HudWindowTitleBar,
@@ -422,6 +445,7 @@ fn spawn_slim_header(window: &mut ChildSpawnerCommands, title: &str, hint: Optio
                 align_items: AlignItems::Center,
                 padding: UiRect::axes(Val::Px(HEADER_PAD_X_PX), Val::Px(HEADER_PAD_Y_PX)),
                 border: UiRect::bottom(Val::Px(1.0)),
+                border_radius: BorderRadius::top(Val::Px(SLIM_RADIUS_PX - SLIM_BORDER_PX)),
                 ..default()
             },
             BackgroundColor(palette::TITLE_BAR_BG),
@@ -453,12 +477,12 @@ fn slim_window_frame(width: f32) -> (Node, BackgroundColor, BorderColor) {
         Node {
             width: Val::Px(width),
             flex_direction: FlexDirection::Column,
-            border: UiRect::all(Val::Px(1.0)),
-            border_radius: BorderRadius::all(Val::Px(PARTY_RADIUS_PX)),
+            border: UiRect::all(Val::Px(SLIM_BORDER_PX)),
+            border_radius: BorderRadius::all(Val::Px(SLIM_RADIUS_PX)),
             overflow: Overflow::clip(),
             ..default()
         },
-        BackgroundColor(palette::PANEL_BG.with_alpha(PARTY_OPACITY)),
+        BackgroundColor(palette::PANEL_BG.with_alpha(SLIM_OPACITY)),
         BorderColor::all(palette::EDGE),
     )
 }
@@ -542,19 +566,99 @@ fn spawn_target_window(commands: &mut Commands) {
                     border,
                 ))
                 .with_children(|target| {
-                    spawn_slim_header(target, TARGET_TITLE, None);
-                    target.spawn((
-                        TargetBody,
-                        Node {
-                            flex_direction: FlexDirection::Column,
-                            row_gap: Val::Px(ROW_GAP_PX),
-                            padding: UiRect::axes(Val::Px(ROW_PAD_X_PX), Val::Px(ROW_PAD_Y_PX)),
-                            ..default()
-                        },
-                        Pickable::IGNORE,
-                    ));
+                    spawn_slim_header(target, TARGET_TITLE, None::<PartyHint>);
+                    target
+                        .spawn((
+                            TargetBody,
+                            Node {
+                                flex_direction: FlexDirection::Column,
+                                row_gap: Val::Px(ROW_GAP_PX),
+                                padding: UiRect::axes(Val::Px(ROW_PAD_X_PX), Val::Px(ROW_PAD_Y_PX)),
+                                ..default()
+                            },
+                            Pickable::IGNORE,
+                        ))
+                        .with_children(spawn_target_body);
                 });
         });
+}
+
+fn target_text(part: TargetPart, typeface: Typeface, px: f32, colour: Color) -> impl Bundle {
+    (
+        part,
+        Text::new(""),
+        typeface,
+        style::text_font(px),
+        TextColor(colour),
+        Pickable::IGNORE,
+    )
+}
+
+fn spawn_target_body(body: &mut ChildSpawnerCommands) {
+    body.spawn((
+        Node {
+            flex_direction: FlexDirection::Row,
+            justify_content: JustifyContent::SpaceBetween,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        Pickable::IGNORE,
+    ))
+    .with_children(|line| {
+        line.spawn(target_text(
+            TargetPart::Name,
+            Typeface::BodyStrong,
+            NAME_FONT_PX,
+            palette::TEXT,
+        ));
+        line.spawn(target_text(
+            TargetPart::Side,
+            Typeface::Body,
+            JOB_FONT_PX,
+            palette::MUTED,
+        ));
+    });
+    body.spawn((
+        TargetHpBar,
+        Node {
+            width: Val::Percent(100.0),
+            height: Val::Px(HP_BAR_HEIGHT_PX),
+            border_radius: BorderRadius::all(Val::Px(BAR_RADIUS_PX)),
+            overflow: Overflow::clip(),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        BackgroundColor(palette::WELL),
+        Pickable::IGNORE,
+    ))
+    .with_children(|bar| {
+        bar.spawn((
+            TargetHpFill,
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(0.0),
+                top: Val::Px(0.0),
+                height: Val::Percent(100.0),
+                width: Val::Percent(0.0),
+                ..default()
+            },
+            BackgroundColor(HP_HIGH),
+            Pickable::IGNORE,
+        ));
+        bar.spawn(target_text(
+            TargetPart::HpText,
+            Typeface::BodyStrong,
+            BAR_TEXT_FONT_PX,
+            palette::TEXT,
+        ));
+    });
+    body.spawn(target_text(
+        TargetPart::Range,
+        Typeface::Body,
+        JOB_FONT_PX,
+        palette::MUTED,
+    ));
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -594,85 +698,83 @@ fn target_view(snap: &kuluu_snapshot::SceneSnapshot, id: u32) -> TargetView {
     }
 }
 
-/// Shows the target window while the character has a target.
+fn show_node(node: &mut Node, shown: bool) {
+    let display = if shown { Display::Flex } else { Display::None };
+    if node.display != display {
+        node.display = display;
+    }
+}
+
+/// Shows the target window while the character has a target. A new value changes the text or the
+/// bar that shows it, and no part of the window is made again.
 pub fn update_target_window(
     state: Res<SceneState>,
     target: Res<Target>,
     mut window_q: Query<&mut Node, With<TargetWindow>>,
-    body_q: Query<Entity, With<TargetBody>>,
+    mut texts: Query<(&TargetPart, &mut Text, &mut TextColor, &mut Node), Without<TargetWindow>>,
+    mut bar_q: Query<
+        &mut Node,
+        (
+            With<TargetHpBar>,
+            Without<TargetWindow>,
+            Without<TargetPart>,
+            Without<TargetHpFill>,
+        ),
+    >,
+    mut fill_q: Query<
+        (&mut Node, &mut BackgroundColor),
+        (
+            With<TargetHpFill>,
+            Without<TargetWindow>,
+            Without<TargetPart>,
+            Without<TargetHpBar>,
+        ),
+    >,
     mut shown: Local<Option<TargetView>>,
-    mut commands: Commands,
 ) {
     let Ok(mut node) = window_q.single_mut() else {
         *shown = None;
         return;
     };
     let view = target.id.map(|id| target_view(&state.snapshot, id));
-    let display = if view.is_some() {
-        Display::Flex
-    } else {
-        Display::None
-    };
-    if node.display != display {
-        node.display = display;
-    }
+    show_node(&mut node, view.is_some());
     if *shown == view {
         return;
     }
-    if let Ok(body) = body_q.single() {
-        let mut body = commands.entity(body);
-        body.despawn_related::<Children>();
-        if let Some(view) = &view {
-            body.with_children(|body| {
-                body.spawn((
-                    Node {
-                        flex_direction: FlexDirection::Row,
-                        justify_content: JustifyContent::SpaceBetween,
-                        align_items: AlignItems::Center,
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ))
-                .with_children(|line| {
-                    line.spawn((
-                        Text::new(view.name.clone()),
-                        Typeface::BodyStrong,
-                        style::text_font(NAME_FONT_PX),
-                        TextColor(palette::TEXT),
-                        Pickable::IGNORE,
-                    ));
-                    let (text, colour) = if view.engaged {
-                        (ENGAGED_TEXT.to_string(), ENGAGED_COLOR)
-                    } else {
-                        (view.distance.clone().unwrap_or_default(), palette::MUTED)
-                    };
-                    line.spawn((
-                        Text::new(text),
-                        Typeface::Body,
-                        style::text_font(JOB_FONT_PX),
-                        TextColor(colour),
-                        Pickable::IGNORE,
-                    ));
-                });
-                if let Some(pct) = view.hp_pct {
-                    spawn_bar(
-                        body,
-                        HP_BAR_HEIGHT_PX,
-                        pct,
-                        hp_colour(pct),
-                        Some(format!("{pct}%")),
-                    );
-                }
-                if let (true, Some(distance)) = (view.engaged, &view.distance) {
-                    body.spawn((
-                        Text::new(distance.clone()),
-                        Typeface::Body,
-                        style::text_font(JOB_FONT_PX),
-                        TextColor(palette::MUTED),
-                        Pickable::IGNORE,
-                    ));
-                }
-            });
+    if let Some(view) = &view {
+        let distance = view.distance.clone().unwrap_or_default();
+        for (part, mut text, mut colour, mut node) in &mut texts {
+            let (want, tint, visible) = match part {
+                TargetPart::Name => (view.name.clone(), palette::TEXT, true),
+                TargetPart::Side if view.engaged => (ENGAGED_TEXT.to_string(), ENGAGED_COLOR, true),
+                TargetPart::Side => (distance.clone(), palette::MUTED, true),
+                TargetPart::HpText => (
+                    view.hp_pct.map(|pct| format!("{pct}%")).unwrap_or_default(),
+                    palette::TEXT,
+                    true,
+                ),
+                TargetPart::Range => (distance.clone(), palette::MUTED, view.engaged),
+            };
+            if **text != want {
+                **text = want;
+            }
+            if colour.0 != tint {
+                colour.0 = tint;
+            }
+            show_node(&mut node, visible);
+        }
+        if let Ok(mut bar) = bar_q.single_mut() {
+            show_node(&mut bar, view.hp_pct.is_some());
+        }
+        if let (Some(pct), Ok((mut fill, mut background))) = (view.hp_pct, fill_q.single_mut()) {
+            let width = Val::Percent(f32::from(pct.min(100)));
+            if fill.width != width {
+                fill.width = width;
+            }
+            let tint = hp_colour(pct);
+            if background.0 != tint {
+                background.0 = tint;
+            }
         }
     }
     *shown = view;
@@ -699,7 +801,7 @@ fn spawn_focus_window(commands: &mut Commands) {
                     border,
                 ))
                 .with_children(|focus| {
-                    spawn_slim_header(focus, FOCUS_TITLE, None);
+                    spawn_slim_header(focus, FOCUS_TITLE, None::<PartyHint>);
                     focus.spawn((
                         FocusBody,
                         Node {

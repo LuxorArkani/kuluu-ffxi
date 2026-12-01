@@ -34,74 +34,124 @@ pub struct NetSendLabel;
 #[derive(Component)]
 pub struct NetRecvLabel;
 
+const NET_WINDOW_NAME: &str = "network";
+
+fn panel_node() -> Node {
+    Node {
+        width: Val::Px(NET_PANEL_W),
+        padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
+        border: UiRect::all(Val::Px(1.0)),
+        flex_direction: FlexDirection::Row,
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::Center,
+        column_gap: Val::Px(6.0),
+        ..default()
+    }
+}
+
+fn panel_chrome() -> impl Bundle {
+    (
+        NetworkStatusPanel,
+        BackgroundColor(theme::FRAME_BG),
+        BorderColor::all(theme::FRAME_EDGE),
+        // Above the menu help bar so the panel frames over it, as retail does.
+        GlobalZIndex(style::WINDOW_Z + 1),
+    )
+}
+
 pub fn spawn_network_status(mut commands: Commands) {
+    if crate::hud::menu::root_grouped() {
+        spawn_network_window(&mut commands);
+        return;
+    }
     commands
         .spawn((
             crate::components::InGameEntity,
-            NetworkStatusPanel,
+            panel_chrome(),
             Node {
                 position_type: PositionType::Absolute,
                 top: Val::Px(0.0),
                 right: Val::Px(0.0),
-                width: Val::Px(NET_PANEL_W),
-                padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
-                border: UiRect::all(Val::Px(1.0)),
-                flex_direction: FlexDirection::Row,
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                column_gap: Val::Px(6.0),
-                ..default()
+                ..panel_node()
             },
-            BackgroundColor(theme::FRAME_BG),
-            BorderColor::all(theme::FRAME_EDGE),
-            // Above the menu help bar so the panel frames over it, as retail does.
-            GlobalZIndex(style::WINDOW_Z + 1),
         ))
-        .with_children(|p| {
-            p.spawn(Node {
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                ..default()
-            })
-            .with_children(|col| {
-                col.spawn((
-                    NetSendArrow,
-                    Text::new("\u{25B2}"),
-                    style::text_font(9.0),
-                    TextColor(health_color(100)),
-                ));
-                col.spawn((
-                    NetRecvArrow,
-                    Text::new("\u{25BC}"),
-                    style::text_font(9.0),
-                    TextColor(health_color(100)),
-                ));
-            });
+        .with_children(spawn_network_parts);
+}
 
-            p.spawn(Node {
-                width: Val::Px(PERCENT_BOX_W),
+/// The panel of the grouped HUD is a window that the player can move. It opens at the top right
+/// of the screen, and each part of it moves it.
+fn spawn_network_window(commands: &mut Commands) {
+    use crate::hud::window::{HudWindow, HudWindowName, HudWindowTitleBar};
+    commands
+        .spawn((
+            crate::components::InGameEntity,
+            Node {
+                position_type: PositionType::Absolute,
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
                 justify_content: JustifyContent::FlexEnd,
-                ..default()
-            })
-            .with_children(|b| {
-                b.spawn((
-                    NetPercentLabel,
-                    Text::new("100%"),
-                    style::text_font(13.0),
-                    TextColor(health_color(100)),
-                ));
-            });
-
-            p.spawn(Node {
-                flex_direction: FlexDirection::Column,
                 align_items: AlignItems::FlexStart,
                 ..default()
-            })
-            .with_children(|col| {
-                spawn_baud_row(col, "S", NetSendLabel);
-                spawn_baud_row(col, "R", NetRecvLabel);
-            });
+            },
+            bevy::picking::Pickable::IGNORE,
+        ))
+        .with_children(|screen| {
+            screen
+                .spawn((
+                    panel_chrome(),
+                    HudWindow::at(Vec2::ZERO),
+                    HudWindowName(NET_WINDOW_NAME),
+                    HudWindowTitleBar,
+                    panel_node(),
+                ))
+                .with_children(spawn_network_parts);
         });
+}
+
+fn spawn_network_parts(p: &mut ChildSpawnerCommands) {
+    p.spawn(Node {
+        flex_direction: FlexDirection::Column,
+        align_items: AlignItems::Center,
+        ..default()
+    })
+    .with_children(|col| {
+        col.spawn((
+            NetSendArrow,
+            Text::new("\u{25B2}"),
+            style::text_font(9.0),
+            TextColor(health_color(100)),
+        ));
+        col.spawn((
+            NetRecvArrow,
+            Text::new("\u{25BC}"),
+            style::text_font(9.0),
+            TextColor(health_color(100)),
+        ));
+    });
+
+    p.spawn(Node {
+        width: Val::Px(PERCENT_BOX_W),
+        justify_content: JustifyContent::FlexEnd,
+        ..default()
+    })
+    .with_children(|b| {
+        b.spawn((
+            NetPercentLabel,
+            Text::new("100%"),
+            style::text_font(13.0),
+            TextColor(health_color(100)),
+        ));
+    });
+
+    p.spawn(Node {
+        flex_direction: FlexDirection::Column,
+        align_items: AlignItems::FlexStart,
+        ..default()
+    })
+    .with_children(|col| {
+        spawn_baud_row(col, "S", NetSendLabel);
+        spawn_baud_row(col, "R", NetRecvLabel);
+    });
 }
 
 const PERCENT_BOX_W: f32 = 36.0;

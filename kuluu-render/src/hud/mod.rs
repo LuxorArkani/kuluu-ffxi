@@ -155,6 +155,37 @@ pub struct ChatTools;
 
 pub const BOTTOM_LEFT_INSET_PX: f32 = 54.0;
 
+const MAP_WINDOW_NAME: &str = "minimap";
+const CLOCK_WINDOW_NAME: &str = "clock";
+const MAP_WINDOW_TITLE: &str = "Map";
+
+/// The map window of the grouped HUD holds the terrain map and the compass. Only one of the two
+/// shows at a time. The header moves the window and shows the grid cell of the character.
+fn spawn_map_window(col: &mut ChildSpawnerCommands, images: &mut Assets<bevy::image::Image>) {
+    use party_window::{SLIM_BORDER_PX, SLIM_OPACITY, SLIM_RADIUS_PX};
+    use window::palette;
+    #[cfg(target_arch = "wasm32")]
+    let _ = images;
+    col.spawn((
+        window::HudWindow::at(Vec2::ZERO),
+        window::HudWindowName(MAP_WINDOW_NAME),
+        Node {
+            flex_direction: FlexDirection::Column,
+            border: UiRect::all(Val::Px(SLIM_BORDER_PX)),
+            border_radius: BorderRadius::top(Val::Px(SLIM_RADIUS_PX)),
+            ..default()
+        },
+        BackgroundColor(palette::PANEL_BG.with_alpha(SLIM_OPACITY)),
+        BorderColor::all(palette::EDGE),
+    ))
+    .with_children(|map| {
+        party_window::spawn_slim_header(map, MAP_WINDOW_TITLE, Some(vana_clock::MapGridLabel));
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::minimap::spawn_minimap_as_child(map, images);
+        compass::spawn_compass_as_child(map);
+    });
+}
+
 pub fn spawn_bottom_left_stack(
     mut commands: Commands,
     mut images: ResMut<Assets<bevy::image::Image>>,
@@ -203,6 +234,27 @@ pub fn spawn_bottom_left_stack(
                     ..default()
                 })
                 .with_children(|col| {
+                    if menu::root_grouped() {
+                        spawn_map_window(col, &mut images);
+                        item_screen::spawn_item_detail_card_as_child(col, icon_placeholder);
+                        col.spawn((
+                            item_screen::CompassClockCluster,
+                            window::HudWindow::at(Vec2::ZERO),
+                            window::HudWindowName(CLOCK_WINDOW_NAME),
+                            window::HudWindowTitleBar,
+                            Node {
+                                flex_direction: FlexDirection::Row,
+                                align_items: AlignItems::Center,
+                                column_gap: Val::Px(4.0),
+                                ..default()
+                            },
+                        ))
+                        .with_children(|under| {
+                            vana_clock::spawn_vana_clock_as_child(under);
+                            weather_icon::spawn_weather_icon_as_child(under);
+                        });
+                        return;
+                    }
                     #[cfg(not(target_arch = "wasm32"))]
                     crate::minimap::spawn_minimap_as_child(col, &mut images);
 

@@ -32,6 +32,10 @@ pub struct VanaClockLabel;
 #[derive(Component)]
 pub struct VanaClockOrb;
 
+/// The text on the map window that shows the grid cell of the character.
+#[derive(Component)]
+pub struct MapGridLabel;
+
 pub fn spawn_vana_clock_as_child(p: &mut ChildSpawnerCommands) {
     p.spawn((
         VanaClockPanel,
@@ -76,6 +80,7 @@ fn vana_day_rollover_toast(total_vana_days: u64) -> crate::snapshot::ToastEvent 
 
 pub fn update_vana_clock(
     mut q: Query<&mut Text, With<VanaClockLabel>>,
+    mut grid_q: Query<&mut Text, (With<MapGridLabel>, Without<VanaClockLabel>)>,
     mut orb_q: Query<(&mut Node, &mut ImageNode), With<VanaClockOrb>>,
     #[cfg(not(target_arch = "wasm32"))] q_self: Query<&Transform, With<crate::components::IsSelf>>,
     #[cfg(not(target_arch = "wasm32"))] grid: Option<Res<crate::minimap::retail::PlayerMapGrid>>,
@@ -95,6 +100,11 @@ pub fn update_vana_clock(
     let cell = player_grid_cell(grid.as_deref(), q_self.single().ok());
     #[cfg(target_arch = "wasm32")]
     let cell = GRID_CELL_UNKNOWN;
+    for mut label in &mut grid_q {
+        if **label != *cell {
+            **label = cell.to_string();
+        }
+    }
     let want = format!("{}   {}", format_vana_time(earth_now), cell);
     if **text != want {
         **text = want;
