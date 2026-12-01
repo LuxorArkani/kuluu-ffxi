@@ -435,7 +435,7 @@ impl Plugin for ZoneSfxPlugin {
             );
         app.add_systems(
             Update,
-            crate::footsteps::self_footstep_system
+            crate::footsteps::footstep_system
                 .run_if(crate::camera::in_game)
                 .before(crate::audio::play_sfx_system),
         );

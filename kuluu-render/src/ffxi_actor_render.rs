@@ -308,6 +308,10 @@ pub struct LoadedActor {
     /// resource/InfoSection.kt readMountDefinition).
     cib: Option<Cib>,
 
+    /// The footstep material and size bytes of the model. For a player these are the bytes of the
+    /// first equipped item that has them. `ffxi_dat::footstep::FOOTSTEP_NONE` is no value.
+    footstep: (u8, u8),
+
     /// Each equipped weapon's handle joint and the hand bone it re-parents onto while that hand holds it; see
     /// [`weapon_handle_overrides`] and [`WeaponHolds`].
     pub weapon_handles: Vec<WeaponHandle>,
@@ -773,6 +777,7 @@ pub fn load_npc(root: &DatRoot, file_id: u32) -> Result<LoadedActor, String> {
         rejected_clips,
         rejected_routines,
         model_dat: model_dat_label(root, file_id),
+        footstep: footstep_bytes_of(dir.first_cib().as_ref()),
         cib: dir.first_cib(),
         weapon_handles: Vec::new(),
         engage_routines: EngageRoutines::default(),
@@ -874,6 +879,7 @@ pub fn load_mount_race(root: &DatRoot, race: u8) -> Result<LoadedActor, String> 
         // The mount's own Info chunk uses the `mount` layout (rotation/poseType at +0x02/+0x0A,
         // research/xim resource/InfoSection.kt readMountDefinition); parsing it with the info
         // layout would misread poseType as a scale byte, so mounts carry no CIB.
+        footstep: NO_FOOTSTEP,
         cib: None,
         weapon_handles: Vec::new(),
         engage_routines: EngageRoutines::default(),
@@ -1127,6 +1133,24 @@ pub fn load_pc_with_sub_model(
             .map(|c| pick(&c))
             .unwrap_or(0)
     };
+    // research/XIClient/src/XIClient/source/World/Actor/SkeletalMeshActor.cpp collects
+    // `material_foot` and `size_foot` from the first equipment CIB that has each of them.
+    let equipment_cibs: Vec<ffxi_dat::cib::Cib> = equipment
+        .iter()
+        .filter_map(|file| read_dat(root, *file))
+        .filter_map(|bytes| ResourceDir::from_bytes(bytes).first_cib())
+        .collect();
+    let first_byte = |pick: fn(&ffxi_dat::cib::Cib) -> u8| {
+        equipment_cibs
+            .iter()
+            .map(pick)
+            .find(|byte| *byte != ffxi_dat::footstep::FOOTSTEP_NONE)
+            .unwrap_or(ffxi_dat::footstep::FOOTSTEP_NONE)
+    };
+    let equipment_footstep = (
+        first_byte(|c| c.footstep_material),
+        first_byte(|c| c.footstep_size),
+    );
     let is_shield = cib_byte(sub_weapon, |c| c.is_shield);
     let waist_type = cib_byte(body, |c| c.body_armour_waist).max(WAIST_TYPE_MIN);
 
@@ -1327,6 +1351,7 @@ pub fn load_pc_with_sub_model(
         rejected_clips,
         rejected_routines,
         model_dat: model_dat_label(root, skel_file_id),
+        footstep: equipment_footstep,
         cib: race_cib,
         weapon_handles,
         engage_routines,
@@ -1637,6 +1662,9 @@ pub struct FfxiRenderActor {
     /// the wire AnimationSpeed stride scale applies to locomotion clip playback.
     movement_type: MovementType,
 
+    /// The footstep material and size bytes of the model; see `LoadedActor::footstep`.
+    footstep: (u8, u8),
+
     /// The model's Cib Info waist byte (0 when the DAT carries no CIB): which of a Tpc motion
     /// package's two tag-2 containers the renderer loads.
     body_armour_waist: u8,
@@ -1754,6 +1782,11 @@ impl FfxiRenderActor {
     /// The clip id the pose pass currently has selected (None before its first run).
     pub fn current_clip_id(&self) -> Option<&DatId> {
         self.current_clip.as_ref().map(|(id, _)| id)
+    }
+
+    /// The footstep material and size bytes of the model. `FOOTSTEP_NONE` is no value.
+    pub fn footstep_bytes(&self) -> (u8, u8) {
+        self.footstep
     }
 
     /// The Cib Info movement byte this model was loaded with (Unset when the DAT carries no
@@ -2699,6 +2732,7 @@ pub fn make_render_actor(
             .cib
             .map(|c| c.movement_type)
             .unwrap_or(MovementType::Unset),
+        footstep: loaded.footstep,
         body_armour_waist: loaded.cib.map(|c| c.body_armour_waist).unwrap_or(0),
         current_clip: None,
         registered_slots: [None; 8],
@@ -2732,6 +2766,17 @@ pub fn make_render_actor(
 
 /// A LoadedActor with no model data behind it: the given skeleton and empty
 /// clip/routine sets. The test constructors below share it.
+const NO_FOOTSTEP: (u8, u8) = (
+    ffxi_dat::footstep::FOOTSTEP_NONE,
+    ffxi_dat::footstep::FOOTSTEP_NONE,
+);
+
+fn footstep_bytes_of(cib: Option<&Cib>) -> (u8, u8) {
+    cib.map_or(NO_FOOTSTEP, |cib| {
+        (cib.footstep_material, cib.footstep_size)
+    })
+}
+
 fn empty_loaded_actor(skeleton: Skeleton, cib: Option<Cib>) -> LoadedActor {
     LoadedActor {
         skeleton: Arc::new(skeleton),
@@ -2745,6 +2790,7 @@ fn empty_loaded_actor(skeleton: Skeleton, cib: Option<Cib>) -> LoadedActor {
         rejected_clips: Vec::new(),
         rejected_routines: Vec::new(),
         model_dat: String::new(),
+        footstep: footstep_bytes_of(cib.as_ref()),
         cib,
         weapon_handles: Vec::new(),
         engage_routines: EngageRoutines::default(),
@@ -7008,6 +7054,7 @@ mod actor_texture_tests {
             rejected_clips: Vec::new(),
             rejected_routines: Vec::new(),
             model_dat: "test.DAT".to_string(),
+            footstep: NO_FOOTSTEP,
             cib: None,
             weapon_handles: Vec::new(),
             engage_routines: EngageRoutines::default(),
@@ -7188,6 +7235,7 @@ mod mesh_dedup_tests {
             rejected_clips: Vec::new(),
             rejected_routines: Vec::new(),
             model_dat: "test.DAT".to_string(),
+            footstep: NO_FOOTSTEP,
             cib: None,
             engage_routines: EngageRoutines::default(),
         };
