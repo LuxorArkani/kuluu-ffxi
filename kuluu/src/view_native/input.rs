@@ -2328,6 +2328,7 @@ mod tests {
             .init_resource::<CameraMode>()
             .init_resource::<LockOn>()
             .init_resource::<AutoRun>()
+            .init_resource::<kuluu_render::MouseScheme>()
             .init_resource::<ChaseCamera>()
             .init_resource::<HeadingTurnAccum>()
             .init_resource::<DispatchLocals>()
