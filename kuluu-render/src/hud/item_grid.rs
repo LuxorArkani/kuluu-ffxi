@@ -134,13 +134,16 @@ pub(crate) fn spawn_item_cell(
         };
         match overlay {
             CellOverlay::Name(text) => {
-                c.spawn((
+                let mut label = c.spawn((
                     label_marker,
                     Text::new(text),
                     text_font(NAME_FONT_PX),
                     TextColor(theme::MUTED),
                     placement,
                 ));
+                if crate::hud::menu::root_grouped() {
+                    label.insert(crate::ui_font::Typeface::Body);
+                }
                 spawn_cell_icon(c, icon_marker, placeholder);
             }
             CellOverlay::StackCount => {

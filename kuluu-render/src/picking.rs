@@ -460,8 +460,12 @@ pub fn click_to_target_system(
     let mut background_hit = false;
     let mut secondary_hit: Option<u32> = None;
     let direct = *scheme == crate::mouse::MouseScheme::Direct;
+    // A click on the world works with a window open: the window layer takes its own clicks first.
+    let in_world = matches!(*input_mode, InputMode::World);
+    let world_input =
+        in_world || (matches!(*input_mode, InputMode::Menu(_)) && crate::hud::menu::root_grouped());
     for ev in clicks.read() {
-        if !matches!(*input_mode, InputMode::World) {
+        if !world_input {
             continue;
         }
         if ev.button == PointerButton::Secondary {
@@ -528,6 +532,8 @@ pub fn click_to_target_system(
         ClickResolution::Ignored => {}
         ClickResolution::Set(id) => target.id = Some(id),
         ClickResolution::Clear => target.id = None,
+        // The target's menu would take the input mode from the focused window.
+        ClickResolution::OpenContextMenu if !in_world => {}
         ClickResolution::OpenContextMenu => {
             use crate::hud::action_model;
             let engaged = matches!(

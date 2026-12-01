@@ -150,6 +150,52 @@ fn spawn_profile_body(p: &mut ChildSpawnerCommands) {
     }
 }
 
+/// The attribute name at the left of its row, and the value at the right.
+const WINDOW_ATTR_ROW_WIDTH_PX: f32 = 96.0;
+
+/// The body of the profile window, in the window fonts: each attribute is a name and a value.
+fn spawn_profile_window_body(p: &mut ChildSpawnerCommands) {
+    use crate::hud::window::palette;
+    use crate::ui_font::Typeface;
+    p.spawn((
+        StatusVitalsRow,
+        Typeface::Body,
+        Text::new(""),
+        style::text_font(13.0),
+        TextColor(palette::TEXT),
+    ));
+    p.spawn((
+        StatusItemLevelRow,
+        Typeface::Body,
+        Text::new(""),
+        style::text_font(13.0),
+        TextColor(palette::MUTED),
+    ));
+    for (attr_index, name) in PRIMARY_ATTRS.iter().enumerate() {
+        p.spawn(Node {
+            flex_direction: FlexDirection::Row,
+            justify_content: JustifyContent::SpaceBetween,
+            width: Val::Px(WINDOW_ATTR_ROW_WIDTH_PX),
+            ..default()
+        })
+        .with_children(|row| {
+            row.spawn((
+                Text::new(*name),
+                Typeface::Body,
+                style::text_font(13.0),
+                TextColor(palette::MUTED),
+            ));
+            row.spawn((
+                StatusAttrRow { attr_index },
+                Typeface::BodyStrong,
+                Text::new(""),
+                style::text_font(13.0),
+                TextColor(palette::TEXT),
+            ));
+        });
+    }
+}
+
 /// The profile as a window beside the Status list, for the grouped command panel.
 fn spawn_status_window(commands: &mut Commands) {
     let (mut container, pick) = crate::hud::window::centring_container();
@@ -166,13 +212,14 @@ fn spawn_status_window(commands: &mut Commands) {
                 .spawn((
                     StatusPanel,
                     crate::hud::window::HudWindow::at(PROFILE_WINDOW_OFFSET),
+                    crate::hud::window::HudWindowName("profile"),
                     frame,
                     bg,
                     border,
                 ))
                 .with_children(|p| {
                     crate::hud::window::spawn_title_bar(p, profile_header_row());
-                    spawn_profile_body(p);
+                    spawn_profile_window_body(p);
                 });
         });
 }
@@ -331,6 +378,15 @@ pub fn update_status_panel(
                 }
             }
             None => format!("{name:<4}   —"),
+        };
+        // The window shows the attribute name in its own column, so the row keeps the value only.
+        let want = if crate::hud::menu::root_grouped() {
+            want.split_whitespace()
+                .skip(1)
+                .collect::<Vec<_>>()
+                .join(" ")
+        } else {
+            want
         };
         if **text != want {
             **text = want;

@@ -30,6 +30,16 @@ pub struct MenuHelpHint;
 pub struct MenuHelpPaneSwitch;
 
 const PANE_SWITCH_HINT: &str = "- : page";
+/// With the grouped command panel, the same key opens the panel over a window.
+const GROUPED_PANE_SWITCH_HINT: &str = "- : menu";
+
+fn pane_switch_hint() -> &'static str {
+    if crate::hud::menu::root_grouped() {
+        GROUPED_PANE_SWITCH_HINT
+    } else {
+        PANE_SWITCH_HINT
+    }
+}
 
 // Retail's bazaar window titles the bar itself, not the window;
 // observed on the horizonxi-2023 client.
@@ -131,7 +141,7 @@ pub fn spawn_menu_help_bar(mut commands: Commands) {
             ))
             .with_children(|seg| {
                 seg.spawn((
-                    Text::new(PANE_SWITCH_HINT),
+                    Text::new(pane_switch_hint()),
                     text_nowrap(),
                     style::text_font(12.0),
                     TextColor(theme::MUTED),

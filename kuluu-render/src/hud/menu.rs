@@ -966,6 +966,7 @@ fn spawn_list_window(parent: &mut ChildSpawnerCommands) {
         .spawn((
             MainMenuPane,
             crate::hud::window::HudWindow::default(),
+            crate::hud::window::HudWindowName("list"),
             node,
             bg,
             border,

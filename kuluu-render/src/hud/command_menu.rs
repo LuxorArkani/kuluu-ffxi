@@ -51,6 +51,7 @@ pub fn spawn_command_menu(mut commands: Commands) {
                 .spawn((
                     CommandMenuPanel,
                     HudWindow::default(),
+                    window::HudWindowName("menu"),
                     window::window_frame(),
                 ))
                 .with_children(|panel| {

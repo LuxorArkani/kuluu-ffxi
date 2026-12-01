@@ -362,6 +362,7 @@ fn spawn_item_window(commands: &mut Commands, placeholder: Handle<Image>) {
             screen
                 .spawn((
                     window::HudWindow::at(WINDOW_OFFSET),
+                    window::HudWindowName("items"),
                     WindowFamily::Items,
                     frame,
                     bg,
@@ -581,12 +582,15 @@ fn spawn_bag_tabs(col: &mut ChildSpawnerCommands) {
                     BackgroundColor(theme::CELL_BG),
                 ))
                 .with_children(|tab| {
-                    tab.spawn((
+                    let mut label = tab.spawn((
                         BagTabText(i),
                         Text::new(""),
                         text_font(11.0),
                         TextColor(theme::MUTED),
                     ));
+                    if menu::root_grouped() {
+                        label.insert(Typeface::Body);
+                    }
                 });
         }
     });

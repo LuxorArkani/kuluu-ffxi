@@ -52,6 +52,8 @@ pub struct WindowFocus {
     /// The open windows without the focus, oldest first.
     waiting: Vec<MenuStack>,
     last_depth: usize,
+    /// The focused window on the last frame.
+    last_stack: Option<MenuStack>,
     /// The command panel was opened on this frame, not reached by a step back.
     fresh_root: bool,
 }
@@ -234,6 +236,16 @@ pub fn window_focus_step_back_system(mut mode: ResMut<InputMode>, mut focus: Res
             *mode = focus.next_mode();
         }
     }
+    // A dialog or a prompt took the input mode from the focused window: the window stays open.
+    if !matches!(*mode, InputMode::Menu(_) | InputMode::World) {
+        if let Some(stack) = focus.last_stack.take() {
+            focus.park(&stack);
+        }
+    }
     focus.fresh_root = false;
     focus.last_depth = depth(&mode);
+    focus.last_stack = match &*mode {
+        InputMode::Menu(stack) if stack_family(stack).is_some() => Some(stack.clone()),
+        _ => None,
+    };
 }

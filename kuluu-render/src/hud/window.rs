@@ -68,6 +68,18 @@ impl HudWindow {
     }
 }
 
+impl HudWindow {
+    /// Put the window `offset` away from the centre. The caller sets the node's `left` and `top`.
+    pub fn move_to(&mut self, offset: Vec2) {
+        self.offset = offset;
+        self.drag_origin = offset;
+    }
+}
+
+/// The name a window's place is kept under between sessions.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HudWindowName(pub &'static str);
+
 /// The part of a window that moves it.
 #[derive(Component)]
 pub struct HudWindowTitleBar;

@@ -870,6 +870,7 @@ pub fn run(args: NativeRunArgs) -> Result<()> {
 
     app.add_systems(Update, crate::graphics_store::persist_graphics_on_change);
     app.add_systems(Update, crate::audio_store::persist_audio_on_change);
+    crate::window_store::register(&mut app);
     app.add_systems(Update, crate::marker_store::sync_markers);
 
     app.add_systems(

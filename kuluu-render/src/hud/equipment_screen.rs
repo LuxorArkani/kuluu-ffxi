@@ -121,6 +121,8 @@ const WINDOW_OFFSET: Vec2 = Vec2::new(190.0, 0.0);
 const WINDOW_COLUMN_GAP_PX: f32 = 16.0;
 const WINDOW_STATUS_WIDTH_PX: f32 = 236.0;
 const WINDOW_STORAGE_WIDTH_PX: f32 = 210.0;
+/// The attribute name at the left of its row, and the value at the right.
+const WINDOW_ATTR_ROW_WIDTH_PX: f32 = 96.0;
 const WINDOW_SECTION_GAP_PX: f32 = 10.0;
 const WINDOW_SECTION_PAD_PX: f32 = 8.0;
 
@@ -160,6 +162,7 @@ fn spawn_equipment_window(commands: &mut Commands, placeholder: Handle<Image>) {
             screen
                 .spawn((
                     window::HudWindow::at(WINDOW_OFFSET),
+                    window::HudWindowName("equipment"),
                     WindowFamily::Equipment,
                     frame,
                     frame_bg,
@@ -215,13 +218,57 @@ fn spawn_equipment_window(commands: &mut Commands, placeholder: Handle<Image>) {
                             ..default()
                         })
                         .with_children(|col| {
-                            spawn_text(col, EquipRole::StatusName, 14.0, theme::TITLE);
-                            spawn_text(col, EquipRole::StatusVitals, 13.0, theme::TEXT);
-                            spawn_text(col, EquipRole::StatusILvl, 12.0, theme::MUTED);
-                            for i in 0..status_panel::PRIMARY_ATTRS.len() {
-                                spawn_text(col, EquipRole::StatusAttr(i), 13.0, theme::TEXT);
+                            spawn_window_text(
+                                col,
+                                EquipRole::StatusName,
+                                15.0,
+                                Typeface::BodyStrong,
+                                true,
+                            );
+                            spawn_window_text(
+                                col,
+                                EquipRole::StatusVitals,
+                                13.0,
+                                Typeface::Body,
+                                true,
+                            );
+                            spawn_window_text(
+                                col,
+                                EquipRole::StatusILvl,
+                                12.0,
+                                Typeface::Body,
+                                true,
+                            );
+                            for (i, name) in status_panel::PRIMARY_ATTRS.iter().enumerate() {
+                                col.spawn(Node {
+                                    flex_direction: FlexDirection::Row,
+                                    justify_content: JustifyContent::SpaceBetween,
+                                    width: Val::Px(WINDOW_ATTR_ROW_WIDTH_PX),
+                                    ..default()
+                                })
+                                .with_children(|row| {
+                                    row.spawn((
+                                        Text::new(*name),
+                                        Typeface::Body,
+                                        text_font(13.0),
+                                        TextColor(palette::MUTED),
+                                    ));
+                                    spawn_window_text(
+                                        row,
+                                        EquipRole::StatusAttr(i),
+                                        13.0,
+                                        Typeface::BodyStrong,
+                                        true,
+                                    );
+                                });
                             }
-                            spawn_text(col, EquipRole::StatusCombat, 13.0, theme::TEXT);
+                            spawn_window_text(
+                                col,
+                                EquipRole::StatusCombat,
+                                13.0,
+                                Typeface::Body,
+                                true,
+                            );
                         });
                         body.spawn((
                             EquipStorageBox,
@@ -633,6 +680,16 @@ pub(crate) fn update_equipment_screen(
             storage_cursor,
             storage_start,
         );
+        // The window shows the attribute name in its own column, so the row keeps the value only.
+        let want = if crate::hud::menu::root_grouped() && matches!(tag.0, EquipRole::StatusAttr(_))
+        {
+            want.split_whitespace()
+                .skip(1)
+                .collect::<Vec<_>>()
+                .join(" ")
+        } else {
+            want
+        };
         let display = if visible {
             Display::Flex
         } else {
