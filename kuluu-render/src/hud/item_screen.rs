@@ -9,8 +9,10 @@ use crate::hud::item_grid;
 use crate::hud::item_ui::{self, cursor_prefix, framed_box, text_font, theme};
 use crate::hud::list_view;
 use crate::hud::menu::{self, DynamicMenuRow, MenuRowActivated};
+use crate::hud::window::{self, palette};
 use crate::input_mode::{InputMode, MenuKind, MenuLevel, MenuStack};
 use crate::snapshot::SceneState;
+use crate::ui_font::Typeface;
 
 pub use crate::hud::list_view::{page_cursor, step_cursor, LIST_ROWS as ITEM_LIST_ROWS};
 
@@ -334,8 +336,136 @@ fn row_item_no(rows: &[DynamicMenuRow], idx: usize) -> Option<u16> {
     rows.get(idx)?.action.item_no()
 }
 
+const WINDOW_TITLE: &str = "Items";
+/// Where the Items window opens from the centre: to the left, so the item's own menu, which opens
+/// in the centre, sits beside it.
+const WINDOW_OFFSET: Vec2 = Vec2::new(-300.0, 0.0);
+const WINDOW_COLUMN_GAP_PX: f32 = 14.0;
+const WINDOW_SECTION_GAP_PX: f32 = 10.0;
+const WINDOW_SECTION_PAD_PX: f32 = 8.0;
+const WINDOW_DETAIL_MIN_HEIGHT_PX: f32 = 96.0;
+
+/// The Items screen as one window: the bag tabs and the list at the left, the sort options at the
+/// right, and the item detail below a rule.
+fn spawn_item_window(commands: &mut Commands, placeholder: Handle<Image>) {
+    commands
+        .spawn((
+            crate::components::InGameEntity,
+            ItemWindowRoot,
+            window::centring_container(),
+        ))
+        .with_children(|screen| {
+            let (mut frame, bg, border) = window::window_frame();
+            frame.left = Val::Px(WINDOW_OFFSET.x);
+            frame.top = Val::Px(WINDOW_OFFSET.y);
+            screen
+                .spawn((
+                    window::HudWindow::at(WINDOW_OFFSET),
+                    menu::MenuLevelWindow,
+                    frame,
+                    bg,
+                    border,
+                ))
+                .with_children(|win| {
+                    window::spawn_title_bar(
+                        win,
+                        (
+                            Text::new(WINDOW_TITLE),
+                            text_font(14.0),
+                            TextColor(palette::TITLE_TEXT),
+                        ),
+                    );
+                    win.spawn(Node {
+                        flex_direction: FlexDirection::Row,
+                        column_gap: Val::Px(WINDOW_COLUMN_GAP_PX),
+                        align_items: AlignItems::FlexStart,
+                        ..default()
+                    })
+                    .with_children(|body| {
+                        body.spawn(Node {
+                            flex_direction: FlexDirection::Column,
+                            width: Val::Px(LIST_WIDTH_PX),
+                            row_gap: Val::Px(6.0),
+                            ..default()
+                        })
+                        .with_children(|col| {
+                            spawn_bag_tabs(col);
+                            spawn_list_box(col, placeholder.clone());
+                        });
+                        body.spawn((
+                            ItemOptionsRoot,
+                            Node {
+                                display: Display::None,
+                                ..default()
+                            },
+                        ))
+                        .with_children(spawn_options_box);
+                    });
+                    win.spawn((
+                        ItemDetailCard,
+                        BorderColor::all(palette::SLOT_EDGE),
+                        Node {
+                            flex_direction: FlexDirection::Row,
+                            align_items: AlignItems::FlexStart,
+                            column_gap: Val::Px(6.0),
+                            min_height: Val::Px(WINDOW_DETAIL_MIN_HEIGHT_PX),
+                            margin: UiRect::top(Val::Px(WINDOW_SECTION_GAP_PX)),
+                            padding: UiRect::top(Val::Px(WINDOW_SECTION_PAD_PX)),
+                            border: UiRect::top(Val::Px(1.0)),
+                            display: Display::None,
+                            ..default()
+                        },
+                    ))
+                    .with_children(|detail| {
+                        detail.spawn((
+                            ItemIcon(IconSlot::Detail),
+                            Node {
+                                width: Val::Px(DETAIL_ICON_PX),
+                                height: Val::Px(DETAIL_ICON_PX),
+                                flex_shrink: 0.0,
+                                display: Display::None,
+                                ..default()
+                            },
+                            ImageNode::new(placeholder),
+                        ));
+                        detail
+                            .spawn(Node {
+                                flex_direction: FlexDirection::Column,
+                                ..default()
+                            })
+                            .with_children(|c| {
+                                c.spawn((
+                                    ItemText(ItemRole::DetailName),
+                                    Typeface::BodyStrong,
+                                    Text::new(""),
+                                    text_font(15.0),
+                                    TextColor(theme::TITLE),
+                                ));
+                                for i in 0..DETAIL_ROWS {
+                                    c.spawn((
+                                        ItemText(ItemRole::DetailRow(i)),
+                                        Typeface::Body,
+                                        Text::new(""),
+                                        text_font(13.0),
+                                        TextColor(theme::TEXT),
+                                        Node {
+                                            display: Display::None,
+                                            ..default()
+                                        },
+                                    ));
+                                }
+                            });
+                    });
+                });
+        });
+}
+
 pub(crate) fn spawn_item_screen(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let placeholder = item_ui::transparent_placeholder(&mut images);
+    if menu::root_grouped() {
+        spawn_item_window(&mut commands, placeholder);
+        return;
+    }
 
     commands
         .spawn((
@@ -377,6 +507,10 @@ pub(crate) fn spawn_item_screen(mut commands: Commands, mut images: ResMut<Asset
 /// Spawned inside the bottom-left stack's compass column so the card sits
 /// where retail docks it: above the chat log, in the compass/clock slot.
 pub fn spawn_item_detail_card_as_child(col: &mut ChildSpawnerCommands, placeholder: Handle<Image>) {
+    // The Items window carries its own detail section.
+    if menu::root_grouped() {
+        return;
+    }
     let (mut n, bg, bd) = framed_box();
     n.width = Val::Px(DETAIL_WIDTH_PX);
     n.display = Display::None;
@@ -460,10 +594,17 @@ fn spawn_bag_tabs(col: &mut ChildSpawnerCommands) {
 /// The list box; retail overlays each row's stack count on the icon's top-left
 /// corner rather than suffixing the name, so the count is a child of the icon.
 fn spawn_list_box(col: &mut ChildSpawnerCommands, placeholder: Handle<Image>) {
-    let (mut n, bg, bd) = framed_box();
+    let windowed = menu::root_grouped();
+    let (mut n, mut bg, bd) = framed_box();
     n.width = Val::Px(LIST_WIDTH_PX);
     n.flex_direction = FlexDirection::Row;
     n.column_gap = Val::Px(4.0);
+    if windowed {
+        // The window is the frame.
+        n.padding = UiRect::ZERO;
+        n.border = UiRect::ZERO;
+        bg = BackgroundColor(Color::NONE);
+    }
     col.spawn((n, bg, bd)).with_children(|p| {
         p.spawn(Node {
             flex_direction: FlexDirection::Column,
@@ -510,13 +651,16 @@ fn spawn_list_box(col: &mut ChildSpawnerCommands, placeholder: Handle<Image>) {
                         );
                     });
                     row.spawn(list_view::row_label_clip()).with_children(|col| {
-                        col.spawn((
+                        let mut label = col.spawn((
                             ItemText(ItemRole::ListRowText(i)),
                             Text::new(""),
                             text_font(13.0),
                             TextColor(theme::TEXT),
                             list_view::row_label_layout(),
                         ));
+                        if windowed {
+                            label.insert(Typeface::Body);
+                        }
                     });
                 });
             }
@@ -526,8 +670,14 @@ fn spawn_list_box(col: &mut ChildSpawnerCommands, placeholder: Handle<Image>) {
 }
 
 fn spawn_options_box(root: &mut ChildSpawnerCommands) {
-    let (mut n, bg, bd) = framed_box();
+    let (mut n, mut bg, bd) = framed_box();
     n.width = Val::Px(OPTIONS_WIDTH_PX);
+    if menu::root_grouped() {
+        // A column of the Items window, with a rule at its left.
+        n.padding = UiRect::left(Val::Px(WINDOW_COLUMN_GAP_PX));
+        n.border = UiRect::left(Val::Px(1.0));
+        bg = BackgroundColor(Color::NONE);
+    }
     root.spawn((n, bg, bd)).with_children(|p| {
         spawn_text(p, ItemRole::OptionsTitle, 13.0, theme::TITLE);
         spawn_text(p, ItemRole::OptionsSortLabel, 12.0, theme::MUTED);
@@ -629,7 +779,8 @@ pub(crate) fn update_item_screen_layout(
         set_display(&mut node, open);
     }
     if let Ok(mut node) = cluster_q.single_mut() {
-        set_display(&mut node, !open);
+        // The Items window does not take the compass's place.
+        set_display(&mut node, !open || menu::root_grouped());
     }
     let options_visible = screen_mode == Some(ItemScreenMode::Inventory) && !submenu_open(&mode);
     if let Ok(mut node) = options_q.single_mut() {
