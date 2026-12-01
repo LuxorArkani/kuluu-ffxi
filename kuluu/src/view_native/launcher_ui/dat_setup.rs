@@ -25,12 +25,12 @@ pub(super) const OK_COLOR: Color = Color::srgb(0.35, 0.85, 0.40);
 const ERR_COLOR: Color = Color::srgb(0.95, 0.35, 0.30);
 const LABEL_COLOR: Color = Color::srgb(0.92, 0.92, 0.95);
 pub(super) const MUTED_COLOR: Color = Color::srgb(0.60, 0.60, 0.65);
-pub(super) const ACCENT_COLOR: Color = Color::srgb(0.55, 0.85, 0.90);
+pub(super) const ACCENT_COLOR: Color = Color::srgb(0.839, 0.780, 0.588);
 const SECTION_COLOR: Color = Color::srgb(0.72, 0.72, 0.78);
 const CARD_BG: Color = Color::srgba(1.0, 1.0, 1.0, 0.035);
-const CARD_SELECTED_BORDER: Color = Color::srgb(0.30, 0.55, 0.85);
+const CARD_SELECTED_BORDER: Color = Color::srgb(0.710, 0.639, 0.478);
 const BAR_TRACK: Color = Color::srgba(1.0, 1.0, 1.0, 0.08);
-const BAR_FILL: Color = Color::srgb(0.30, 0.55, 0.85);
+const BAR_FILL: Color = Color::srgb(0.62, 0.52, 0.28);
 
 const PANEL_WIDTH: f32 = 780.0;
 const FIELD_LABEL_WIDTH: f32 = 120.0;

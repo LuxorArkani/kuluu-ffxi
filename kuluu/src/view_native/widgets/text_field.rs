@@ -75,8 +75,8 @@ pub fn text_field(props: TextFieldProps) -> impl Bundle {
 }
 
 const FIELD_BORDER_IDLE: Color = Color::srgb(0.25, 0.25, 0.28);
-const FIELD_BORDER_FOCUSED: Color = Color::srgb(0.36, 0.62, 1.0);
-const FIELD_BORDER_EDITING: Color = Color::srgb(0.30, 0.90, 0.72);
+const FIELD_BORDER_FOCUSED: Color = Color::srgb(0.710, 0.639, 0.478);
+const FIELD_BORDER_EDITING: Color = Color::srgb(0.945, 0.906, 0.776);
 
 fn border_color_for(focused: bool, editing: bool) -> Color {
     match (focused, editing) {

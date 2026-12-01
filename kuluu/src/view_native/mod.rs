@@ -568,9 +568,7 @@ pub fn run(args: NativeRunArgs) -> Result<()> {
     }
 
     app.add_plugins(bevy::feathers::FeathersPlugins)
-        .insert_resource(bevy::feathers::theme::UiTheme(
-            bevy::feathers::dark_theme::create_dark_theme(),
-        ))
+        .insert_resource(bevy::feathers::theme::UiTheme(launcher_ui::arkanum_theme()))
         .add_plugins(widgets::WidgetsPlugin)
         .add_systems(Update, drive_feathers_cursor);
 

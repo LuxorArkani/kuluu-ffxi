@@ -1521,3 +1521,30 @@ mod tests {
         }
     }
 }
+
+/// The feathers dark theme with the gold accent of the HUD windows in place of its blue accent.
+/// Tier: client-only.
+pub(crate) fn arkanum_theme() -> bevy::feathers::theme::ThemeProps {
+    use bevy::color::{Alpha, Luminance};
+    use bevy::feathers::tokens::semantic;
+    const ACCENT: Color = Color::srgb(0.58, 0.48, 0.26);
+    const HOVER_LIFT: f32 = 0.05;
+    const PRESSED_LIFT: f32 = 0.1;
+    const FOCUS_RING_ALPHA: f32 = 0.6;
+    let accents = [
+        (semantic::FILL_ACCENT_DEFAULT, ACCENT),
+        (semantic::FILL_ACCENT_HOVER, ACCENT.lighter(HOVER_LIFT)),
+        (semantic::FILL_ACCENT_PRESSED, ACCENT.lighter(PRESSED_LIFT)),
+        (semantic::FOCUS_RING, ACCENT.with_alpha(FOCUS_RING_ALPHA)),
+    ];
+    let mut theme = bevy::feathers::dark_theme::create_dark_theme();
+    for (token, colour) in accents {
+        for level in theme.semantic_overrides.values_mut() {
+            if level.contains_key(&token) {
+                level.insert(token.clone(), colour);
+            }
+        }
+        theme.semantic_base.insert(token, colour);
+    }
+    theme
+}

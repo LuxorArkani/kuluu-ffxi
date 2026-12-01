@@ -29,7 +29,7 @@ const LIST_ROW_GAP: f32 = 4.0;
 /// Section titles sit between the 12px hint text and the row labels, in the
 /// same cyan family as the panel title so a group reads as structure.
 const SECTION_HEADER_FONT_SIZE: f32 = 14.0;
-const SECTION_HEADER_COLOR: Color = Color::srgb(0.45, 0.85, 0.9);
+const SECTION_HEADER_COLOR: Color = Color::srgb(0.839, 0.780, 0.588);
 const PANEL_WIDTH: f32 = 432.0;
 
 /// Cap the panel at a fraction of the viewport so a tall settings list scrolls

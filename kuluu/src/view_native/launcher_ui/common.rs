@@ -56,8 +56,8 @@ impl Crumb {
 #[derive(Component)]
 pub(super) struct DefaultFocusTarget;
 
-pub(super) const PANEL_BG: Color = Color::srgba(0.04, 0.04, 0.05, 0.85);
-pub(super) const PANEL_BORDER_COLOR: Color = Color::srgb(0.20, 0.20, 0.24);
+pub(super) const PANEL_BG: Color = Color::srgba(0.169, 0.176, 0.192, 0.93);
+pub(super) const PANEL_BORDER_COLOR: Color = Color::srgb(0.710, 0.639, 0.478);
 
 const PANEL_ROW_GAP: f32 = 12.0;
 const PANEL_PADDING: f32 = 24.0;
@@ -128,7 +128,7 @@ pub(super) fn title(text: impl Into<String>) -> impl Bundle {
             font_size: 22.0.into(),
             ..default()
         },
-        TextColor(Color::srgb(0.0, 1.0, 1.0)),
+        TextColor(Color::srgb(0.945, 0.906, 0.776)),
         ThemedText,
     )
 }
@@ -784,7 +784,7 @@ fn spawn_titlebar(
                     font_size: 22.0.into(),
                     ..default()
                 },
-                TextColor(Color::srgb(0.0, 1.0, 1.0)),
+                TextColor(Color::srgb(0.945, 0.906, 0.776)),
                 ThemedText,
             ));
             if show_settings {

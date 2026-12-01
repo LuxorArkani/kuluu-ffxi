@@ -232,7 +232,7 @@ pub(super) fn spawn_auth_ui(mut commands: Commands) {
                 row_gap: Val::Px(20.0),
                 ..default()
             },
-            BackgroundColor(Color::srgb(0.04, 0.04, 0.05)),
+            BackgroundColor(Color::srgb(0.11, 0.115, 0.125)),
         ))
         .with_children(|parent| {
             parent.spawn((
@@ -241,7 +241,7 @@ pub(super) fn spawn_auth_ui(mut commands: Commands) {
                     font_size: 20.0.into(),
                     ..default()
                 },
-                TextColor(Color::srgb(0.0, 1.0, 1.0)),
+                TextColor(Color::srgb(0.945, 0.906, 0.776)),
             ));
             parent.spawn((
                 Text::new("Contacting auth + lobby servers."),
@@ -464,7 +464,7 @@ pub(super) fn spawn_connect_ui(mut commands: Commands, sel: Res<SelectedChar>) {
                 row_gap: Val::Px(20.0),
                 ..default()
             },
-            BackgroundColor(Color::srgb(0.04, 0.04, 0.05)),
+            BackgroundColor(Color::srgb(0.11, 0.115, 0.125)),
         ))
         .with_children(|parent| {
             parent.spawn((
@@ -473,7 +473,7 @@ pub(super) fn spawn_connect_ui(mut commands: Commands, sel: Res<SelectedChar>) {
                     font_size: 20.0.into(),
                     ..default()
                 },
-                TextColor(Color::srgb(0.0, 1.0, 1.0)),
+                TextColor(Color::srgb(0.945, 0.906, 0.776)),
             ));
             parent.spawn((
                 Text::new("Lobby select + map handoff in progress."),
@@ -625,7 +625,7 @@ pub(super) fn spawn_char_create_ui(mut commands: Commands, form: Res<CharCreateF
                 row_gap: Val::Px(20.0),
                 ..default()
             },
-            BackgroundColor(Color::srgb(0.04, 0.04, 0.05)),
+            BackgroundColor(Color::srgb(0.11, 0.115, 0.125)),
         ))
         .with_children(|parent| {
             parent.spawn((
@@ -634,7 +634,7 @@ pub(super) fn spawn_char_create_ui(mut commands: Commands, form: Res<CharCreateF
                     font_size: 20.0.into(),
                     ..default()
                 },
-                TextColor(Color::srgb(0.0, 1.0, 1.0)),
+                TextColor(Color::srgb(0.945, 0.906, 0.776)),
             ));
             parent.spawn((
                 Text::new("Name check + register-char in progress."),
@@ -745,7 +745,7 @@ pub(super) fn spawn_account_create_ui(mut commands: Commands, form: Res<CreateAc
                 row_gap: Val::Px(20.0),
                 ..default()
             },
-            BackgroundColor(Color::srgb(0.04, 0.04, 0.05)),
+            BackgroundColor(Color::srgb(0.11, 0.115, 0.125)),
         ))
         .with_children(|parent| {
             parent.spawn((
@@ -851,7 +851,7 @@ pub(super) fn spawn_change_password_ui(mut commands: Commands) {
                 row_gap: Val::Px(20.0),
                 ..default()
             },
-            BackgroundColor(Color::srgb(0.04, 0.04, 0.05)),
+            BackgroundColor(Color::srgb(0.11, 0.115, 0.125)),
         ))
         .with_children(|parent| {
             parent.spawn((
@@ -860,7 +860,7 @@ pub(super) fn spawn_change_password_ui(mut commands: Commands) {
                     font_size: 20.0.into(),
                     ..default()
                 },
-                TextColor(Color::srgb(0.0, 1.0, 1.0)),
+                TextColor(Color::srgb(0.945, 0.906, 0.776)),
             ));
         });
 }
@@ -979,7 +979,7 @@ pub(super) fn spawn_char_delete_ui(mut commands: Commands, sel: Res<SelectedChar
                 row_gap: Val::Px(20.0),
                 ..default()
             },
-            BackgroundColor(Color::srgb(0.04, 0.04, 0.05)),
+            BackgroundColor(Color::srgb(0.11, 0.115, 0.125)),
         ))
         .with_children(|parent| {
             parent.spawn((
