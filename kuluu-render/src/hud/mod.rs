@@ -54,6 +54,7 @@ pub mod status_ribbon;
 pub mod style;
 pub mod target_action_menu;
 pub mod target_panel;
+pub mod target_pointer;
 pub mod trade;
 pub mod treasure_pool;
 pub mod vana_clock;
@@ -467,6 +468,7 @@ impl Plugin for HudPlugin {
                 action_bar::update_cast_bar,
             ),
         );
+        app.add_systems(Update, target_pointer::update_target_pointer);
         app.init_resource::<character_window::CharacterWindowOpen>();
         app.add_systems(
             Update,
@@ -815,6 +817,7 @@ pub fn add_hud_spawners<L: bevy::ecs::schedule::ScheduleLabel + Clone>(app: &mut
             party_window::spawn_party_hud,
             spellbook::spawn_spellbook,
             character_window::spawn_character_window,
+            target_pointer::spawn_target_pointer,
             chat_panel::spawn_chat_window,
             equipment_screen::spawn_equipment_screen,
             delivery::spawn_delivery_screen,

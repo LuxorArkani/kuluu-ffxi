@@ -112,7 +112,7 @@ pub fn arrow_bob_offset(seconds: f32) -> f32 {
     (seconds * ARROW_BOB_FREQUENCY).sin() * ARROW_BOB_AMPLITUDE
 }
 
-fn engaged_on(table: &EntityTable, target_id: u32) -> bool {
+pub(crate) fn engaged_on(table: &EntityTable, target_id: u32) -> bool {
     table.self_id().is_some_and(|sid| {
         table
             .get(sid)
@@ -133,6 +133,10 @@ pub fn draw_target_arrow_system(
     )>,
     mut gizmos: Gizmos,
 ) {
+    // The grouped HUD draws its own pointer over the target: `hud::target_pointer`.
+    if crate::hud::menu::root_grouped() {
+        return;
+    }
     let Some(target_id) = target.id else {
         return;
     };
