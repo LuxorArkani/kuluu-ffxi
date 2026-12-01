@@ -39,6 +39,10 @@ const HP_BAR_WIDTH_PX: f32 = 100.0;
 const HP_BAR_HEIGHT_PX: f32 = 6.0;
 
 pub fn spawn_target_panel(mut commands: Commands) {
+    // With the grouped menu on, the target window shows the target.
+    if crate::hud::menu::root_grouped() {
+        return;
+    }
     commands
         .spawn((
             crate::components::InGameEntity,

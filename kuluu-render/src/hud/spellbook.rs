@@ -349,7 +349,7 @@ const BOOK_TITLE: &str = "Spellbook";
 const BOOK_EMPTY_TEXT: &str = "The jobs of the character have nothing here.";
 const BOOK_NO_SELECTION: &str = "Select an entry.";
 const BOOK_ADD_LABEL: &str = "Add to bar";
-const BOOK_HINT: &str = "Drag an entry to a slot of the action bar.";
+const BOOK_HINT: &str = "Drag an entry to a slot of the action bar. For a command of your own, type //bar, the slot, and the command. Example: //bar 5 /heal";
 const BOOK_NO_LEVEL: &str = "-";
 
 fn spawn_tab(tabs: &mut ChildSpawnerCommands, tab: BookTab, label: &str) {

@@ -321,6 +321,12 @@ pub struct PartyRow {
 pub struct BuffIcon(u16);
 
 #[derive(Component)]
+pub struct TargetWindow;
+
+#[derive(Component)]
+pub struct TargetBody;
+
+#[derive(Component)]
 pub struct FocusWindow;
 
 #[derive(Component)]
@@ -389,6 +395,11 @@ const LEADER_MARK: &str = "* ";
 const OUT_OF_ZONE_TEXT: &str = "In another area";
 const PARTY_TITLE: &str = "Party";
 const FOCUS_TITLE: &str = "Focus";
+const TARGET_TITLE: &str = "Target";
+const TARGET_TOP_PX: f32 = 64.0;
+const TARGET_WIDTH_PX: f32 = 250.0;
+const ENGAGED_TEXT: &str = "Engaged";
+const ENGAGED_COLOR: Color = Color::srgb(0.95, 0.45, 0.35);
 const INVITE_TITLE: &str = "Party invite";
 
 fn hp_colour(pct: u8) -> Color {
@@ -499,6 +510,172 @@ fn spawn_party_window(commands: &mut Commands) {
                     }
                 });
         });
+}
+
+/// The target window opens at the top of the screen, in the middle.
+fn spawn_target_window(commands: &mut Commands) {
+    commands
+        .spawn((
+            crate::components::InGameEntity,
+            Node {
+                position_type: PositionType::Absolute,
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::FlexStart,
+                padding: UiRect::top(Val::Px(TARGET_TOP_PX)),
+                ..default()
+            },
+            Pickable::IGNORE,
+        ))
+        .with_children(|screen| {
+            let (mut frame, bg, border) = slim_window_frame(TARGET_WIDTH_PX);
+            frame.display = Display::None;
+            screen
+                .spawn((
+                    TargetWindow,
+                    Hovered::default(),
+                    HudWindow::at(Vec2::ZERO),
+                    HudWindowName("target"),
+                    frame,
+                    bg,
+                    border,
+                ))
+                .with_children(|target| {
+                    spawn_slim_header(target, TARGET_TITLE, None);
+                    target.spawn((
+                        TargetBody,
+                        Node {
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(ROW_GAP_PX),
+                            padding: UiRect::axes(Val::Px(ROW_PAD_X_PX), Val::Px(ROW_PAD_Y_PX)),
+                            ..default()
+                        },
+                        Pickable::IGNORE,
+                    ));
+                });
+        });
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TargetView {
+    name: String,
+    hp_pct: Option<u8>,
+    /// The distance to the target in yalms, to one decimal place.
+    distance: Option<String>,
+    engaged: bool,
+}
+
+fn target_view(snap: &kuluu_snapshot::SceneSnapshot, id: u32) -> TargetView {
+    let entity = snap.entities.iter().find(|entity| entity.id == id);
+    let is_self = snap.self_char_id == Some(id);
+    let distance = entity.filter(|_| !is_self).map(|entity| {
+        let me = snap.self_pos.pos;
+        let (dx, dy, dz) = (
+            entity.pos.x - me.x,
+            entity.pos.y - me.y,
+            entity.pos.z - me.z,
+        );
+        format!("{:.1}y", (dx * dx + dy * dy + dz * dz).sqrt())
+    });
+    TargetView {
+        name: entity_name(snap, id),
+        hp_pct: entity.and_then(|entity| entity.hp_pct).or_else(|| {
+            snap.party
+                .iter()
+                .find(|member| member.id == id)
+                .map(|member| member.hp_pct)
+        }),
+        distance,
+        engaged: matches!(
+            snap.current_goal,
+            Some(kuluu_snapshot::ReactorGoal::Engaged { target_id, .. }) if target_id == id
+        ),
+    }
+}
+
+/// Shows the target window while the character has a target.
+pub fn update_target_window(
+    state: Res<SceneState>,
+    target: Res<Target>,
+    mut window_q: Query<&mut Node, With<TargetWindow>>,
+    body_q: Query<Entity, With<TargetBody>>,
+    mut shown: Local<Option<TargetView>>,
+    mut commands: Commands,
+) {
+    let Ok(mut node) = window_q.single_mut() else {
+        *shown = None;
+        return;
+    };
+    let view = target.id.map(|id| target_view(&state.snapshot, id));
+    let display = if view.is_some() {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    if node.display != display {
+        node.display = display;
+    }
+    if *shown == view {
+        return;
+    }
+    if let Ok(body) = body_q.single() {
+        let mut body = commands.entity(body);
+        body.despawn_related::<Children>();
+        if let Some(view) = &view {
+            body.with_children(|body| {
+                body.spawn((
+                    Node {
+                        flex_direction: FlexDirection::Row,
+                        justify_content: JustifyContent::SpaceBetween,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                ))
+                .with_children(|line| {
+                    line.spawn((
+                        Text::new(view.name.clone()),
+                        Typeface::BodyStrong,
+                        style::text_font(NAME_FONT_PX),
+                        TextColor(palette::TEXT),
+                        Pickable::IGNORE,
+                    ));
+                    let (text, colour) = if view.engaged {
+                        (ENGAGED_TEXT.to_string(), ENGAGED_COLOR)
+                    } else {
+                        (view.distance.clone().unwrap_or_default(), palette::MUTED)
+                    };
+                    line.spawn((
+                        Text::new(text),
+                        Typeface::Body,
+                        style::text_font(JOB_FONT_PX),
+                        TextColor(colour),
+                        Pickable::IGNORE,
+                    ));
+                });
+                if let Some(pct) = view.hp_pct {
+                    spawn_bar(
+                        body,
+                        HP_BAR_HEIGHT_PX,
+                        pct,
+                        hp_colour(pct),
+                        Some(format!("{pct}%")),
+                    );
+                }
+                if let (true, Some(distance)) = (view.engaged, &view.distance) {
+                    body.spawn((
+                        Text::new(distance.clone()),
+                        Typeface::Body,
+                        style::text_font(JOB_FONT_PX),
+                        TextColor(palette::MUTED),
+                        Pickable::IGNORE,
+                    ));
+                }
+            });
+        }
+    }
+    *shown = view;
 }
 
 fn spawn_focus_window(commands: &mut Commands) {
@@ -631,6 +808,7 @@ pub fn spawn_party_hud(mut commands: Commands) {
         return;
     }
     spawn_party_window(&mut commands);
+    spawn_target_window(&mut commands);
     spawn_focus_window(&mut commands);
     spawn_invite_window(&mut commands);
     spawn_context_menu(&mut commands);
@@ -884,6 +1062,7 @@ pub fn party_window_pointer_system(
     parents: Query<&ChildOf>,
     rows: Query<&PartyRow>,
     focus_windows: Query<(), With<FocusWindow>>,
+    target_windows: Query<(), With<TargetWindow>>,
     state: Res<SceneState>,
     pointer: Res<MousePointer>,
     focus: Res<FocusTarget>,
@@ -903,6 +1082,13 @@ pub fn party_window_pointer_system(
                     .iter()
                     .any(|e| focus_windows.contains(*e))
                     .then_some(focus.id)
+                    .flatten()
+            })
+            .or_else(|| {
+                chain
+                    .iter()
+                    .any(|e| target_windows.contains(*e))
+                    .then_some(target.id)
                     .flatten()
             });
         let Some(member) = member else {

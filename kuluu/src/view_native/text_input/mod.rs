@@ -81,6 +81,7 @@ pub struct CaptureMode {
 pub struct SlashWriters<'w, 's> {
     pub command_surface: Res<'w, crate::view_native::command_surface::CommandSurface>,
     pub queued_lines: ResMut<'w, crate::view_native::action_bar::QueuedCommandLines>,
+    pub action_bar: ResMut<'w, kuluu_render::hud::action_bar::ActionBar>,
     pub load_mmb: MessageWriter<'w, LoadMmbRequest>,
     pub load_mzb: MessageWriter<'w, LoadMzbRequest>,
     pub set_sub_area: MessageWriter<'w, kuluu_render::sub_area_activation::SetSubArea>,

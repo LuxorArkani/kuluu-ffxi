@@ -391,6 +391,8 @@ impl Plugin for HudPlugin {
                 party_window::invite_prompt_system,
                 party_window::update_party_window.after(party_window::party_window_pointer_system),
                 party_window::update_focus_window.after(party_window::focus_key_system),
+                party_window::update_target_window.after(party_window::party_window_pointer_system),
+                action_bar::update_cast_bar,
             ),
         );
         app.init_resource::<spellbook::Spellbook>();

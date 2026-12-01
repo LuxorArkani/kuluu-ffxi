@@ -267,6 +267,16 @@ pub struct SlotIconImage {
 #[derive(Component)]
 pub struct ActionBarTip;
 
+/// The bar over the action bar that fills while the character casts or uses an action.
+#[derive(Component)]
+pub struct CastBar;
+
+#[derive(Component)]
+pub struct CastBarFill;
+
+#[derive(Component)]
+pub struct CastBarLabel;
+
 #[derive(Component)]
 pub struct SlotCooldownText {
     index: usize,
@@ -319,6 +329,12 @@ const SLOT_TIMER_FONT_PX: f32 = 11.0;
 const SLOT_CORNER_INSET_PX: f32 = 2.0;
 const SLOT_ICON_INSET_PX: f32 = 5.0;
 const TIP_FONT_PX: f32 = 12.0;
+const CAST_BAR_WIDTH_PX: f32 = 260.0;
+const CAST_BAR_HEIGHT_PX: f32 = 16.0;
+const CAST_BAR_FONT_PX: f32 = 11.0;
+const CAST_FILL: Color = Color::srgb(0.62, 0.52, 0.28);
+const CAST_INTERRUPTED: Color = Color::srgb(0.70, 0.25, 0.22);
+const PERCENT: f32 = 100.0;
 const TIP_GAP_PX: f32 = 4.0;
 const TIP_PAD_X_PX: f32 = 8.0;
 const TIP_PAD_Y_PX: f32 = 2.0;
@@ -451,6 +467,46 @@ fn spawn_bar(commands: &mut Commands) {
             Pickable::IGNORE,
         ))
         .with_children(|root| {
+            root.spawn((
+                CastBar,
+                Node {
+                    width: Val::Px(CAST_BAR_WIDTH_PX),
+                    height: Val::Px(CAST_BAR_HEIGHT_PX),
+                    border: UiRect::all(Val::Px(1.0)),
+                    border_radius: BorderRadius::all(Val::Px(SLOT_RADIUS_PX)),
+                    overflow: Overflow::clip(),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    display: Display::None,
+                    ..default()
+                },
+                BackgroundColor(palette::WELL),
+                BorderColor::all(palette::EDGE),
+                Pickable::IGNORE,
+            ))
+            .with_children(|cast| {
+                cast.spawn((
+                    CastBarFill,
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(0.0),
+                        top: Val::Px(0.0),
+                        height: Val::Percent(PERCENT),
+                        width: Val::Percent(0.0),
+                        ..default()
+                    },
+                    BackgroundColor(CAST_FILL),
+                    Pickable::IGNORE,
+                ));
+                cast.spawn((
+                    CastBarLabel,
+                    Text::new(""),
+                    Typeface::BodyStrong,
+                    style::text_font(CAST_BAR_FONT_PX),
+                    TextColor(palette::TEXT),
+                    Pickable::IGNORE,
+                ));
+            });
             root.spawn((
                 ActionBarTip,
                 Text::new(""),
@@ -782,6 +838,54 @@ pub fn update_action_bar(
         }
         if fill.0 != want_fill {
             fill.0 = want_fill;
+        }
+    }
+}
+
+/// Fills the cast bar while the character casts a spell or uses an action.
+pub fn update_cast_bar(
+    state: Res<SceneState>,
+    mut bars: Query<&mut Node, (With<CastBar>, Without<CastBarFill>)>,
+    mut fills: Query<(&mut Node, &mut BackgroundColor), With<CastBarFill>>,
+    mut labels: Query<&mut Text, With<CastBarLabel>>,
+) {
+    let Ok(mut bar) = bars.single_mut() else {
+        return;
+    };
+    let casting = state.snapshot.self_casting.as_ref();
+    let display = if casting.is_some() {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    if bar.display != display {
+        bar.display = display;
+    }
+    let Some(casting) = casting else {
+        return;
+    };
+    if let Ok((mut fill, mut colour)) = fills.single_mut() {
+        let done = if casting.total_ms == 0 {
+            PERCENT
+        } else {
+            PERCENT * casting.elapsed_ms.min(casting.total_ms) as f32 / casting.total_ms as f32
+        };
+        let width = Val::Percent(done);
+        if fill.width != width {
+            fill.width = width;
+        }
+        let want = if casting.interrupted {
+            CAST_INTERRUPTED
+        } else {
+            CAST_FILL
+        };
+        if colour.0 != want {
+            colour.0 = want;
+        }
+    }
+    if let Ok(mut label) = labels.single_mut() {
+        if **label != casting.name {
+            **label = casting.name.clone();
         }
     }
 }

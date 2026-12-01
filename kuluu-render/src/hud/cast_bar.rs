@@ -66,6 +66,10 @@ pub fn compute_model(casting: Option<&SelfCasting>) -> CastBarModel {
 }
 
 pub fn spawn_cast_bar(mut commands: Commands) {
+    // With the grouped menu on, the action bar has the cast bar.
+    if crate::hud::menu::root_grouped() {
+        return;
+    }
     commands
         .spawn((
             crate::components::InGameEntity,

@@ -858,6 +858,13 @@ const COMMANDS: &[(&str, &[Command])] = &[
                 handler: |c| parse_sub_area(c.rest, c.self_pos),
             },
             Command {
+                names: &["bar"],
+                set: CommandSet::Core,
+                usage: "<slot> <command line>|clear",
+                summary: "put a command line in a slot of the action bar",
+                handler: |c| parse_bar(c.rest),
+            },
+            Command {
                 names: &["fps"],
                 set: CommandSet::Dev,
                 usage: "<max>",
@@ -1072,6 +1079,12 @@ fn is_extension_help(entry: &Command) -> bool {
 pub enum SlashOutcome {
     Command(AgentCommand),
     Commands(Vec<AgentCommand>),
+
+    /// Put a command line in a slot of the action bar, or clear the slot.
+    SetBarSlot {
+        slot: usize,
+        line: Option<String>,
+    },
 
     SetTarget(Option<u32>),
 
@@ -2503,6 +2516,39 @@ fn nearby_entities(
 
 /// `/mutebgm` / `/mutese`. Bare toggles, matching the switch the Config menu
 /// shows; `on` is muted, the state the command is named for.
+const BAR_CLEAR_WORD: &str = "clear";
+
+/// `bar <slot> <command line>`: the slot is the key of the slot, or its number from 1.
+fn parse_bar(rest: &str) -> SlashOutcome {
+    use kuluu_render::hud::action_bar::{SLOT_COUNT, SLOT_KEYS};
+    let usage = || {
+        SlashOutcome::SystemMessage(
+            "bar: usage `bar <slot> <command line>` or `bar <slot> clear`".to_string(),
+        )
+    };
+    let rest = rest.trim();
+    let Some((slot_word, line)) = rest.split_once(char::is_whitespace) else {
+        return usage();
+    };
+    let by_key = SLOT_KEYS.iter().position(|(_, key)| *key == slot_word);
+    let by_number = slot_word
+        .parse::<usize>()
+        .ok()
+        .filter(|n| (1..=SLOT_COUNT).contains(n))
+        .map(|n| n - 1);
+    let Some(slot) = by_key.or(by_number) else {
+        return SlashOutcome::SystemMessage(format!("bar: no slot `{slot_word}`"));
+    };
+    let line = line.trim();
+    if line.is_empty() {
+        return usage();
+    }
+    SlashOutcome::SetBarSlot {
+        slot,
+        line: (!line.eq_ignore_ascii_case(BAR_CLEAR_WORD)).then(|| line.to_string()),
+    }
+}
+
 fn parse_mute(rest: &str, op: fn(Option<bool>) -> SoundOp) -> SlashOutcome {
     let muted = match rest.trim().to_ascii_lowercase().as_str() {
         "" | "toggle" => None,

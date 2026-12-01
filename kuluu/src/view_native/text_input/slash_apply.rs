@@ -252,6 +252,18 @@ pub(super) fn apply_slash_outcome(
                 }
             }
         }
+        SlashOutcome::SetBarSlot { slot, line } => {
+            use kuluu_render::hud::action_bar::{SlotAction, SLOT_KEYS};
+            let key = SLOT_KEYS.get(slot).map_or("?", |(_, key)| key);
+            let notice = match &line {
+                Some(line) => format!("Slot {key} now sends: {line}"),
+                None => format!("Slot {key} is empty."),
+            };
+            if let Some(at) = slash_writers.action_bar.slots.get_mut(slot) {
+                *at = line.map(SlotAction::Command);
+            }
+            push_system_chat_line(scene_state, notice);
+        }
         SlashOutcome::SetTargetFps(target) => {
             use bevy_framepace::Limiter;
             match target {
