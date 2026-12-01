@@ -1,5 +1,6 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+pub mod action_bar;
 mod app_icon;
 pub mod auto_target;
 pub mod bridge;
@@ -730,7 +731,16 @@ pub fn run(args: NativeRunArgs) -> Result<()> {
         ),
     );
 
-    let (loaded_bindings, persisted) = crate::keybinds_store::load_or_default();
+    let (mut loaded_bindings, persisted) = crate::keybinds_store::load_or_default();
+    // The action bar takes the minus key for a slot, so the menu key moves off it.
+    if loaded_bindings.get(kuluu_render::Action::OpenMenu)
+        == Some(kuluu_render::KeyBind::new(KeyCode::Minus))
+    {
+        loaded_bindings.insert(
+            kuluu_render::Action::OpenMenu,
+            kuluu_render::KeyBind::new(KeyCode::F10),
+        );
+    }
     let store = match crate::keybinds_store::KeybindsStore::default_path() {
         Ok(p) => crate::keybinds_store::KeybindsStore::new(p),
 
@@ -871,6 +881,7 @@ pub fn run(args: NativeRunArgs) -> Result<()> {
     app.add_systems(Update, crate::graphics_store::persist_graphics_on_change);
     app.add_systems(Update, crate::audio_store::persist_audio_on_change);
     crate::window_store::register(&mut app);
+    action_bar::register(&mut app);
     app.add_systems(Update, crate::marker_store::sync_markers);
 
     app.add_systems(

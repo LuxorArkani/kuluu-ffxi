@@ -80,6 +80,7 @@ pub struct CaptureMode {
 #[derive(SystemParam)]
 pub struct SlashWriters<'w, 's> {
     pub command_surface: Res<'w, crate::view_native::command_surface::CommandSurface>,
+    pub queued_lines: ResMut<'w, crate::view_native::action_bar::QueuedCommandLines>,
     pub load_mmb: MessageWriter<'w, LoadMmbRequest>,
     pub load_mzb: MessageWriter<'w, LoadMzbRequest>,
     pub set_sub_area: MessageWriter<'w, kuluu_render::sub_area_activation::SetSubArea>,
@@ -309,6 +310,44 @@ pub(crate) fn text_input_system(
         }
     }
 
+    // A line from the action bar runs as a submitted chat line. The window in focus keeps the
+    // focus, unless the line opens the target picker.
+    for line in std::mem::take(&mut slash_writers.queued_lines.0) {
+        if !matches!(*mode, InputMode::World | InputMode::Menu(_)) {
+            continue;
+        }
+        let resume = mode.clone();
+        let mut buffer = ChatBuffer::empty();
+        buffer.text = line;
+        *mode = InputMode::Chat(buffer);
+        let fishing_gate = slash_writers.fishing_spot.0;
+        apply_chat_action(
+            ChatAction::Submit,
+            &mut mode,
+            &entities,
+            self_pos,
+            current_target,
+            &mut target,
+            &cmd_tx.0,
+            &mut scene_state,
+            &mut exit,
+            &mut navmesh.visible,
+            &navmesh.state,
+            &mut bindings,
+            &mut keybinds_state,
+            #[cfg(unix)]
+            session_gates.agent_paused.as_deref(),
+            session_gates.session_event_tx.as_deref(),
+            fishing_gate,
+            &mut slash_writers,
+            &mut draw_distance,
+            false,
+        );
+        if matches!(*mode, InputMode::World) {
+            *mode = resume;
+        }
+    }
+
     let pad_synth: Vec<KeyboardInput> = events.pad.read().map(|e| e.0.clone()).collect();
     for ev in events.keyboard.read().chain(pad_synth.iter()) {
         if ev.state != ButtonState::Pressed {
@@ -455,6 +494,7 @@ pub(crate) fn text_input_system(
                     fishing_gate,
                     &mut slash_writers,
                     &mut draw_distance,
+                    true,
                 );
             }
             InputMode::Menu(stack) => {
@@ -925,6 +965,7 @@ fn apply_chat_action(
     fishing_gate: kuluu_render::fishing_spot::FishingGate,
     slash_writers: &mut SlashWriters,
     draw_distance: &mut kuluu_render::dat_mzb::DrawDistance,
+    record_history: bool,
 ) {
     match action {
         ChatAction::Stay => {}
@@ -941,7 +982,9 @@ fn apply_chat_action(
                 *mode = InputMode::World;
                 return;
             }
-            slash_writers.chat_history.push(trimmed);
+            if record_history {
+                slash_writers.chat_history.push(trimmed);
+            }
             if trimmed.starts_with('/') {
                 let outcome = parse_slash(
                     trimmed,

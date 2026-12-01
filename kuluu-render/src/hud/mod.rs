@@ -1,3 +1,4 @@
+pub mod action_bar;
 pub mod action_model;
 pub mod auction;
 pub mod bazaar_view;
@@ -363,6 +364,24 @@ impl Plugin for HudPlugin {
             bevy::app::PostUpdate,
             window_focus::window_focus_step_back_system,
         );
+        app.init_resource::<action_bar::ActionBar>();
+        app.init_resource::<action_bar::ActionBarPicker>();
+        app.add_message::<action_bar::ActionBarUse>();
+        app.add_message::<action_bar::CommandMenuRequested>();
+        app.add_systems(
+            Update,
+            (
+                action_bar::action_bar_key_system,
+                action_bar::action_bar_pointer_system.after(window::hud_window_press_system),
+                action_bar::action_bar_picker_pointer_system
+                    .after(action_bar::action_bar_pointer_system),
+                window_focus::command_menu_request_system
+                    .after(action_bar::action_bar_pointer_system),
+                action_bar::update_action_bar_picker
+                    .after(action_bar::action_bar_picker_pointer_system),
+                action_bar::update_action_bar.after(action_bar::action_bar_pointer_system),
+            ),
+        );
         app.init_resource::<window::HudWindowStack>();
         app.init_resource::<crate::mouse::HudDragCapture>();
         app.add_systems(
@@ -657,6 +676,7 @@ pub fn add_hud_spawners<L: bevy::ecs::schedule::ScheduleLabel + Clone>(app: &mut
             check_view::spawn_check_view,
             bazaar_view::spawn_bazaar_view,
             status_panel::spawn_status_panel,
+            action_bar::spawn_action_bar,
             equipment_screen::spawn_equipment_screen,
             delivery::spawn_delivery_screen,
             auction::spawn_auction_screen,

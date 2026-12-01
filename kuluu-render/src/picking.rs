@@ -425,7 +425,16 @@ pub fn click_to_target_system(
     mut clicks: MessageReader<PointerClick>,
     q_world: Query<&WorldEntity>,
     q_parent: Query<&ChildOf>,
-    q_nameplate: Query<&Nameplate>,
+    (q_nameplate, q_hud): (
+        Query<&Nameplate>,
+        Query<
+            (),
+            Or<(
+                With<crate::hud::window::HudWindow>,
+                With<crate::hud::action_bar::ActionBarFrame>,
+            )>,
+        >,
+    ),
     pointer: Res<crate::mouse::MousePointer>,
     scene: Res<crate::snapshot::SceneState>,
     table: Res<crate::entity_table::EntityTable>,
@@ -466,6 +475,13 @@ pub fn click_to_target_system(
         in_world || (matches!(*input_mode, InputMode::Menu(_)) && crate::hud::menu::root_grouped());
     for ev in clicks.read() {
         if !world_input {
+            continue;
+        }
+        // A click on a window or on the action bar is not a click on the world.
+        let on_hud = std::iter::once(ev.entity)
+            .chain(q_parent.iter_ancestors(ev.entity))
+            .any(|e| q_hud.contains(e));
+        if on_hud {
             continue;
         }
         if ev.button == PointerButton::Secondary {
@@ -646,6 +662,8 @@ mod tests {
         world.insert_resource(crate::lock_on::LockOn::default());
         world.insert_resource(crate::fishing_spot::FishingSpot::default());
         world.insert_resource(HoverMap::default());
+        world.init_resource::<crate::mouse::MouseScheme>();
+        world.init_resource::<Messages<DefaultActionRequest>>();
         world.insert_resource(PickBridgePointer::default());
         world.insert_resource(Target::default());
         world.insert_resource(InputMode::default());

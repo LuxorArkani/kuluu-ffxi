@@ -135,6 +135,35 @@ pub fn window_focus_key_system(
     }
 }
 
+/// The Menu button of the action bar opens the command panel. A window in focus stays open and
+/// waits. A second press with the panel open closes the panel.
+pub fn command_menu_request_system(
+    mut requests: MessageReader<crate::hud::action_bar::CommandMenuRequested>,
+    mut mode: ResMut<InputMode>,
+    mut focus: ResMut<WindowFocus>,
+) {
+    if requests.read().count() == 0 || !root_grouped() {
+        return;
+    }
+    let next = match &*mode {
+        InputMode::World => Some(InputMode::Menu(MenuStack::root())),
+        InputMode::Menu(stack) if stack_family(stack).is_some() => {
+            focus.park(stack);
+            Some(InputMode::Menu(MenuStack::root()))
+        }
+        InputMode::Menu(stack)
+            if stack.levels.len() == 1 && stack.levels[0].kind == MenuKind::Root =>
+        {
+            Some(focus.next_mode())
+        }
+        _ => None,
+    };
+    if let Some(next) = next {
+        focus.fresh_root = matches!(next, InputMode::Menu(_));
+        *mode = next;
+    }
+}
+
 /// A press on a waiting window gives it the focus. A close button closes its window.
 pub fn window_focus_pointer_system(
     mut pressed: MessageReader<HudWindowPressed>,

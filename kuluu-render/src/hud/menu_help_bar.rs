@@ -31,7 +31,7 @@ pub struct MenuHelpPaneSwitch;
 
 const PANE_SWITCH_HINT: &str = "- : page";
 /// With the grouped command panel, the same key opens the panel over a window.
-const GROUPED_PANE_SWITCH_HINT: &str = "- : menu";
+const GROUPED_PANE_SWITCH_HINT: &str = "F10 : menu";
 
 fn pane_switch_hint() -> &'static str {
     if crate::hud::menu::root_grouped() {
