@@ -163,6 +163,8 @@ mod tests {
             .init_resource::<CameraMode>()
             .init_resource::<ChaseCamera>()
             .init_resource::<ViewFov>()
+            .init_resource::<crate::mouse::MouseScheme>()
+            .init_resource::<crate::mouse::MouseLook>()
             .insert_resource(MinimapHoverGate { hovered })
             .insert_resource(MousePointer {
                 wheel: 5.0,

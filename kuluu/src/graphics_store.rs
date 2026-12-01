@@ -157,6 +157,9 @@ fn parse_graphics_settings(bytes: &[u8]) -> Result<GraphicsSettings> {
     {
         s.chat_window = x.clamped();
     }
+    if let Some(x) = take::<kuluu_render::graphics_settings::MapWindowSettings>(&v, "map_window") {
+        s.map_window = x.clamped();
+    }
     if let Some(x) = take::<DynamicLights>(&v, "dynamic_lights") {
         s.dynamic_lights = x;
     }

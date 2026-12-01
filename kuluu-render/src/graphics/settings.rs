@@ -460,6 +460,7 @@ pub enum GraphicsField {
     ChatHeight,
     ChatOpacity,
     ChatTimestamps,
+    MapOpacity,
     ChatLayout,
     DebugChat,
     Fullscreen,
@@ -529,6 +530,7 @@ impl GraphicsField {
             GraphicsField::ChatWidth => "Chat Width",
             GraphicsField::ChatHeight => "Chat Height",
             GraphicsField::ChatOpacity => "Chat Background",
+            GraphicsField::MapOpacity => "Map Opacity",
             GraphicsField::ChatTimestamps => "Chat Timestamps",
             GraphicsField::ChatLayout => "Chat Layout",
             GraphicsField::DebugChat => "Debug Chat",
@@ -687,6 +689,53 @@ impl ChatWindowSettings {
         }
     }
 }
+const MAP_OPACITY_SLOTS: &[f32] = &[0.4, 0.55, 0.7, 0.85, 1.0];
+
+/// The look of the map window of the grouped HUD: the length of a side of the map, and how much
+/// the map hides the world. Tier: client-only.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(default)]
+pub struct MapWindowSettings {
+    pub size_px: f32,
+    pub opacity: f32,
+}
+
+impl Default for MapWindowSettings {
+    fn default() -> Self {
+        Self {
+            size_px: 480.0,
+            opacity: 0.85,
+        }
+    }
+}
+
+impl MapWindowSettings {
+    /// The sizes that a drag of the window corner can give.
+    pub const SIZE_RANGE_PX: (f32, f32) = (240.0, 900.0);
+
+    /// A value from a settings file or from a drag, held to its range.
+    pub fn clamped(self) -> Self {
+        let default = Self::default();
+        let (low, high) = Self::SIZE_RANGE_PX;
+        let (dim, full) = (
+            MAP_OPACITY_SLOTS[0],
+            MAP_OPACITY_SLOTS[MAP_OPACITY_SLOTS.len() - 1],
+        );
+        Self {
+            size_px: if self.size_px.is_finite() {
+                self.size_px.clamp(low, high)
+            } else {
+                default.size_px
+            },
+            opacity: if self.opacity.is_finite() {
+                self.opacity.clamp(dim, full)
+            } else {
+                default.opacity
+            },
+        }
+    }
+}
+
 fn default_camera_spring() -> bool {
     true
 }
@@ -817,6 +866,8 @@ pub struct GraphicsSettings {
     pub mouse_invert_y: bool,
     #[serde(default)]
     pub chat_window: ChatWindowSettings,
+    #[serde(default)]
+    pub map_window: MapWindowSettings,
     #[serde(default)]
     pub chat_layout: ChatLayout,
     #[serde(default)]
@@ -1105,6 +1156,7 @@ impl GraphicsSettings {
                 mouse_sensitivity: DEFAULT_MOUSE_SENSITIVITY,
                 mouse_invert_y: false,
                 chat_window: ChatWindowSettings::default(),
+                map_window: MapWindowSettings::default(),
                 chat_layout: ChatLayout::default(),
                 debug_chat: false,
                 dynamic_lights: DynamicLights::Off,
@@ -1156,6 +1208,7 @@ impl GraphicsSettings {
                 mouse_sensitivity: DEFAULT_MOUSE_SENSITIVITY,
                 mouse_invert_y: false,
                 chat_window: ChatWindowSettings::default(),
+                map_window: MapWindowSettings::default(),
                 chat_layout: ChatLayout::default(),
                 debug_chat: false,
                 dynamic_lights: DynamicLights::Vanilla,
@@ -1207,6 +1260,7 @@ impl GraphicsSettings {
                 mouse_sensitivity: DEFAULT_MOUSE_SENSITIVITY,
                 mouse_invert_y: false,
                 chat_window: ChatWindowSettings::default(),
+                map_window: MapWindowSettings::default(),
                 chat_layout: ChatLayout::default(),
                 debug_chat: false,
                 dynamic_lights: DynamicLights::Vanilla,
@@ -1258,6 +1312,7 @@ impl GraphicsSettings {
                 mouse_sensitivity: DEFAULT_MOUSE_SENSITIVITY,
                 mouse_invert_y: false,
                 chat_window: ChatWindowSettings::default(),
+                map_window: MapWindowSettings::default(),
                 chat_layout: ChatLayout::default(),
                 debug_chat: false,
                 dynamic_lights: DynamicLights::Vanilla,
@@ -1313,6 +1368,7 @@ impl GraphicsSettings {
                 mouse_sensitivity: DEFAULT_MOUSE_SENSITIVITY,
                 mouse_invert_y: false,
                 chat_window: ChatWindowSettings::default(),
+                map_window: MapWindowSettings::default(),
                 chat_layout: ChatLayout::default(),
                 debug_chat: false,
                 dynamic_lights: DynamicLights::Enhanced,
@@ -1365,6 +1421,7 @@ impl GraphicsSettings {
                 mouse_sensitivity: DEFAULT_MOUSE_SENSITIVITY,
                 mouse_invert_y: false,
                 chat_window: ChatWindowSettings::default(),
+                map_window: MapWindowSettings::default(),
                 chat_layout: ChatLayout::default(),
                 debug_chat: false,
                 dynamic_lights: DynamicLights::Enhanced,
@@ -1471,6 +1528,7 @@ impl GraphicsSettings {
             GraphicsField::ChatWidth => format!("{:.0} px", self.chat_window.width_px),
             GraphicsField::ChatHeight => format!("{:.0} px", self.chat_window.height_px),
             GraphicsField::ChatOpacity => format!("{:.0}%", self.chat_window.opacity * 100.0),
+            GraphicsField::MapOpacity => format!("{:.0}%", self.map_window.opacity * 100.0),
             GraphicsField::ChatTimestamps => self.toggle_label(field, self.chat_window.timestamps),
             GraphicsField::ChatLayout => self.chat_layout.label(),
             GraphicsField::DebugChat => self.toggle_label(field, self.debug_chat),
@@ -1593,6 +1651,7 @@ impl GraphicsSettings {
                     self.mouse_sensitivity,
                     self.mouse_invert_y,
                     self.chat_window,
+                    self.map_window,
                 );
                 let debug_chat = self.debug_chat;
                 let ui_scale = self.ui_scale;
@@ -1624,6 +1683,7 @@ impl GraphicsSettings {
                     self.mouse_sensitivity,
                     self.mouse_invert_y,
                     self.chat_window,
+                    self.map_window,
                 ) = pointer;
                 self.debug_chat = debug_chat;
                 self.vsync = vsync;
@@ -1738,6 +1798,10 @@ impl GraphicsSettings {
             GraphicsField::ChatOpacity => {
                 self.chat_window.opacity =
                     cycle_slot_f32(self.chat_window.opacity, CHAT_OPACITY_SLOTS, delta);
+            }
+            GraphicsField::MapOpacity => {
+                self.map_window.opacity =
+                    cycle_slot_f32(self.map_window.opacity, MAP_OPACITY_SLOTS, delta);
             }
             GraphicsField::DebugChat => {
                 if delta != 0 {
@@ -1888,6 +1952,7 @@ impl GraphicsSettings {
             self.mouse_sensitivity,
             self.mouse_invert_y,
             self.chat_window,
+            self.map_window,
         );
         *self = Self::for_preset(QualityPreset::Minimum);
         (
@@ -1898,6 +1963,7 @@ impl GraphicsSettings {
             self.mouse_sensitivity,
             self.mouse_invert_y,
             self.chat_window,
+            self.map_window,
         ) = config;
         self.dlss_supported = dlss_supported;
         self.dlss_menu_enabled = dlss_menu_enabled;
@@ -2114,6 +2180,10 @@ pub const GRAPHICS_SECTIONS: &[GraphicsSection] = &[
             GraphicsField::ShadowCascadeCount,
             GraphicsField::ShadowMaxDistance,
         ],
+    },
+    GraphicsSection {
+        header: "Map",
+        fields: &[GraphicsField::MapOpacity],
     },
     GraphicsSection {
         header: ENHANCED_SECTION,
@@ -3243,6 +3313,7 @@ mod tests {
             mouse_sensitivity: DEFAULT_MOUSE_SENSITIVITY,
             mouse_invert_y: false,
             chat_window: ChatWindowSettings::default(),
+            map_window: MapWindowSettings::default(),
             chat_layout: ChatLayout::default(),
             debug_chat: false,
             ..Default::default()

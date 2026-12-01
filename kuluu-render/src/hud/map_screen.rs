@@ -149,6 +149,9 @@ pub struct MapScreenState {
     /// the Map opens showing the full map, not a close crop); `Some(r)` = a
     /// player-centered window of half-span `r`. Independent of the minimap zoom.
     pub zoom_radius: Option<f32>,
+    /// How far the middle of a zoomed map is from the character, in yalms on the X and Z axes.
+    /// A drag on the map window changes it.
+    pub pan: Vec2,
 }
 
 impl MapScreenState {
@@ -227,7 +230,8 @@ pub(crate) fn update_map_view(
                 .single()
                 .ok()
                 .map(|t| Vec2::new(t.translation.x, t.translation.z))
-                .unwrap_or_else(|| (full.min + full.max) * 0.5);
+                .unwrap_or_else(|| (full.min + full.max) * 0.5)
+                + map_state.pan;
             crate::minimap::MinimapAabb {
                 min: center - Vec2::splat(r),
                 max: center + Vec2::splat(r),
@@ -422,7 +426,7 @@ pub fn widescan_dot_world(self_world: Vec3, rel_x: i16, rel_z: i16) -> Vec3 {
 /// clipped bottom edge even when wrapped two-line rows shrink how many of the
 /// `PANEL_ROWS` actually fit (kuluu-pfpt). The list end shows fewer trailing
 /// rows instead of pinning a full window.
-fn panel_scroll_start(cursor: usize) -> usize {
+pub(crate) fn panel_scroll_start(cursor: usize) -> usize {
     cursor.saturating_sub(PANEL_ROWS / 2)
 }
 
@@ -628,8 +632,143 @@ pub fn change_map_rows(
         .collect()
 }
 
+/// The markers that the map draws over its image: the tracked target, the Wide Scan cursor, the
+/// placement cursor, and the placed markers.
+pub(crate) fn spawn_map_overlay_children(overlay_layer: &mut ChildSpawnerCommands) {
+    let half = TRACKED_MARKER_PX * 0.5;
+    overlay_layer.spawn((
+        MapTrackedMarker,
+        Node {
+            position_type: PositionType::Absolute,
+            width: Val::Px(TRACKED_MARKER_PX),
+            height: Val::Px(TRACKED_MARKER_PX),
+            margin: UiRect {
+                left: Val::Px(-half),
+                top: Val::Px(-half),
+                ..default()
+            },
+            border: UiRect::all(Val::Px(TRACKED_MARKER_RING_PX)),
+            display: Display::None,
+            border_radius: BorderRadius::MAX,
+            ..default()
+        },
+        BackgroundColor(TRACKED_MARKER_COLOR),
+        BorderColor::all(Color::WHITE),
+    ));
+    let whalf = WIDESCAN_CURSOR_CROSS_SPAN_PX * 0.5;
+    let thalf = WIDESCAN_CURSOR_CROSS_THICKNESS_PX * 0.5;
+    overlay_layer
+        .spawn((
+            MapWidescanCursorMarker,
+            Node {
+                position_type: PositionType::Absolute,
+                width: Val::Px(WIDESCAN_CURSOR_CROSS_SPAN_PX),
+                height: Val::Px(WIDESCAN_CURSOR_CROSS_SPAN_PX),
+                margin: UiRect {
+                    left: Val::Px(-whalf),
+                    top: Val::Px(-whalf),
+                    ..default()
+                },
+                display: Display::None,
+                ..default()
+            },
+        ))
+        .with_children(|cross| {
+            cross.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(0.0),
+                    top: Val::Percent(50.0),
+                    width: Val::Percent(100.0),
+                    height: Val::Px(WIDESCAN_CURSOR_CROSS_THICKNESS_PX),
+                    margin: UiRect {
+                        top: Val::Px(-thalf),
+                        ..default()
+                    },
+                    ..default()
+                },
+                BackgroundColor(WIDESCAN_CURSOR_COLOR),
+            ));
+            cross.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    top: Val::Px(0.0),
+                    left: Val::Percent(50.0),
+                    height: Val::Percent(100.0),
+                    width: Val::Px(WIDESCAN_CURSOR_CROSS_THICKNESS_PX),
+                    margin: UiRect {
+                        left: Val::Px(-thalf),
+                        ..default()
+                    },
+                    ..default()
+                },
+                BackgroundColor(WIDESCAN_CURSOR_COLOR),
+            ));
+        });
+    let phalf = PLACE_CURSOR_PX * 0.5;
+    overlay_layer.spawn((
+        MapPlaceCursor,
+        Node {
+            position_type: PositionType::Absolute,
+            width: Val::Px(PLACE_CURSOR_PX),
+            height: Val::Px(PLACE_CURSOR_PX),
+            margin: UiRect {
+                left: Val::Px(-phalf),
+                top: Val::Px(-phalf),
+                ..default()
+            },
+            border: UiRect::all(Val::Px(2.0)),
+            display: Display::None,
+            ..default()
+        },
+        BorderColor::all(theme::CURSOR),
+    ));
+    let mhalf = PLACED_MARKER_PX * 0.5;
+    for slot in 0..PLACED_MARKER_POOL {
+        overlay_layer
+            .spawn((
+                MapPlacedMarker { slot },
+                Node {
+                    position_type: PositionType::Absolute,
+                    width: Val::Px(PLACED_MARKER_PX),
+                    height: Val::Px(PLACED_MARKER_PX),
+                    margin: UiRect {
+                        left: Val::Px(-mhalf),
+                        top: Val::Px(-mhalf),
+                        ..default()
+                    },
+                    border: UiRect::all(Val::Px(1.0)),
+                    flex_direction: FlexDirection::Column,
+                    display: Display::None,
+                    border_radius: BorderRadius::MAX,
+                    ..default()
+                },
+                BackgroundColor(PLACED_MARKER_COLOR),
+                BorderColor::all(Color::WHITE),
+            ))
+            .with_children(|dot| {
+                dot.spawn((
+                    MapPlacedLabel { slot },
+                    Text::new(""),
+                    style::text_font(11.0),
+                    TextColor(theme::TITLE),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(PLACED_MARKER_PX),
+                        top: Val::Px(-2.0),
+                        ..default()
+                    },
+                ));
+            });
+    }
+}
+
 pub(crate) fn spawn_map_screen(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let placeholder = crate::hud::item_ui::transparent_placeholder(&mut images);
+    if crate::hud::menu::root_grouped() {
+        crate::hud::map_window::spawn_map_window(&mut commands, placeholder);
+        return;
+    }
 
     // Full-screen map surface (image + marker overlay + title), below the HUD
     // panels so chat and the command submenu draw over it.
@@ -700,134 +839,7 @@ pub(crate) fn spawn_map_screen(mut commands: Commands, mut images: ResMut<Assets
                     ..default()
                 },
             ))
-            .with_children(|overlay_layer| {
-                let half = TRACKED_MARKER_PX * 0.5;
-                overlay_layer.spawn((
-                    MapTrackedMarker,
-                    Node {
-                        position_type: PositionType::Absolute,
-                        width: Val::Px(TRACKED_MARKER_PX),
-                        height: Val::Px(TRACKED_MARKER_PX),
-                        margin: UiRect {
-                            left: Val::Px(-half),
-                            top: Val::Px(-half),
-                            ..default()
-                        },
-                        border: UiRect::all(Val::Px(TRACKED_MARKER_RING_PX)),
-                        display: Display::None,
-                        border_radius: BorderRadius::MAX,
-                        ..default()
-                    },
-                    BackgroundColor(TRACKED_MARKER_COLOR),
-                    BorderColor::all(Color::WHITE),
-                ));
-                let whalf = WIDESCAN_CURSOR_CROSS_SPAN_PX * 0.5;
-                let thalf = WIDESCAN_CURSOR_CROSS_THICKNESS_PX * 0.5;
-                overlay_layer
-                    .spawn((
-                        MapWidescanCursorMarker,
-                        Node {
-                            position_type: PositionType::Absolute,
-                            width: Val::Px(WIDESCAN_CURSOR_CROSS_SPAN_PX),
-                            height: Val::Px(WIDESCAN_CURSOR_CROSS_SPAN_PX),
-                            margin: UiRect {
-                                left: Val::Px(-whalf),
-                                top: Val::Px(-whalf),
-                                ..default()
-                            },
-                            display: Display::None,
-                            ..default()
-                        },
-                    ))
-                    .with_children(|cross| {
-                        cross.spawn((
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: Val::Px(0.0),
-                                top: Val::Percent(50.0),
-                                width: Val::Percent(100.0),
-                                height: Val::Px(WIDESCAN_CURSOR_CROSS_THICKNESS_PX),
-                                margin: UiRect {
-                                    top: Val::Px(-thalf),
-                                    ..default()
-                                },
-                                ..default()
-                            },
-                            BackgroundColor(WIDESCAN_CURSOR_COLOR),
-                        ));
-                        cross.spawn((
-                            Node {
-                                position_type: PositionType::Absolute,
-                                top: Val::Px(0.0),
-                                left: Val::Percent(50.0),
-                                height: Val::Percent(100.0),
-                                width: Val::Px(WIDESCAN_CURSOR_CROSS_THICKNESS_PX),
-                                margin: UiRect {
-                                    left: Val::Px(-thalf),
-                                    ..default()
-                                },
-                                ..default()
-                            },
-                            BackgroundColor(WIDESCAN_CURSOR_COLOR),
-                        ));
-                    });
-                let phalf = PLACE_CURSOR_PX * 0.5;
-                overlay_layer.spawn((
-                    MapPlaceCursor,
-                    Node {
-                        position_type: PositionType::Absolute,
-                        width: Val::Px(PLACE_CURSOR_PX),
-                        height: Val::Px(PLACE_CURSOR_PX),
-                        margin: UiRect {
-                            left: Val::Px(-phalf),
-                            top: Val::Px(-phalf),
-                            ..default()
-                        },
-                        border: UiRect::all(Val::Px(2.0)),
-                        display: Display::None,
-                        ..default()
-                    },
-                    BorderColor::all(theme::CURSOR),
-                ));
-                let mhalf = PLACED_MARKER_PX * 0.5;
-                for slot in 0..PLACED_MARKER_POOL {
-                    overlay_layer
-                        .spawn((
-                            MapPlacedMarker { slot },
-                            Node {
-                                position_type: PositionType::Absolute,
-                                width: Val::Px(PLACED_MARKER_PX),
-                                height: Val::Px(PLACED_MARKER_PX),
-                                margin: UiRect {
-                                    left: Val::Px(-mhalf),
-                                    top: Val::Px(-mhalf),
-                                    ..default()
-                                },
-                                border: UiRect::all(Val::Px(1.0)),
-                                flex_direction: FlexDirection::Column,
-                                display: Display::None,
-                                border_radius: BorderRadius::MAX,
-                                ..default()
-                            },
-                            BackgroundColor(PLACED_MARKER_COLOR),
-                            BorderColor::all(Color::WHITE),
-                        ))
-                        .with_children(|dot| {
-                            dot.spawn((
-                                MapPlacedLabel { slot },
-                                Text::new(""),
-                                style::text_font(11.0),
-                                TextColor(theme::TITLE),
-                                Node {
-                                    position_type: PositionType::Absolute,
-                                    left: Val::Px(PLACED_MARKER_PX),
-                                    top: Val::Px(-2.0),
-                                    ..default()
-                                },
-                            ));
-                        });
-                }
-            });
+            .with_children(spawn_map_overlay_children);
             root.spawn((
                 Node {
                     position_type: PositionType::Absolute,
@@ -1403,24 +1415,27 @@ pub(crate) fn update_map_panel(
         if node.display != want {
             node.display = want;
         }
-        let (left, right) = if map_state.mode == MapSubMode::WideScan {
-            (Val::Px(PANEL_LEFT_PX), Val::Auto)
-        } else {
-            (Val::Auto, Val::Px(PANEL_RIGHT_PX))
-        };
-        if node.left != left {
-            node.left = left;
-        }
-        if node.right != right {
-            node.right = right;
-        }
-        let height = if map_state.mode == MapSubMode::Command {
-            Val::Auto
-        } else {
-            Val::Percent(PANEL_LIST_HEIGHT_PCT)
-        };
-        if node.height != height {
-            node.height = height;
+        // The panel of the grouped HUD is a part of the map window, and the window places it.
+        if !crate::hud::menu::root_grouped() {
+            let (left, right) = if map_state.mode == MapSubMode::WideScan {
+                (Val::Px(PANEL_LEFT_PX), Val::Auto)
+            } else {
+                (Val::Auto, Val::Px(PANEL_RIGHT_PX))
+            };
+            if node.left != left {
+                node.left = left;
+            }
+            if node.right != right {
+                node.right = right;
+            }
+            let height = if map_state.mode == MapSubMode::Command {
+                Val::Auto
+            } else {
+                Val::Percent(PANEL_LIST_HEIGHT_PCT)
+            };
+            if node.height != height {
+                node.height = height;
+            }
         }
     }
     if !open {

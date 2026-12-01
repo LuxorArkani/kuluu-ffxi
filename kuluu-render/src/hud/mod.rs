@@ -31,6 +31,8 @@ pub mod logout_countdown;
 pub mod graphics_debug;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod map_screen;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod map_window;
 pub mod menu;
 pub mod menu_help_bar;
 pub mod mesh_debug;
@@ -367,6 +369,12 @@ impl Plugin for HudPlugin {
             app.init_resource::<map_screen::ViewedMap>();
             app.init_resource::<map_screen::MapView>();
             app.init_resource::<map_screen::ChangeMapCatalog>();
+            app.add_systems(
+                Update,
+                map_window::map_window_pointer_system
+                    .after(crate::mouse::collect_mouse_system)
+                    .before(crate::mouse::mouse_camera_system),
+            );
         }
 
         app.init_resource::<check_view::CheckTarget>();
@@ -659,6 +667,10 @@ impl Plugin for HudPlugin {
                 map_screen::update_map_widescan_dots.after(map_screen::update_map_view),
                 map_screen::update_map_placed_markers,
                 map_screen::update_map_panel,
+                map_window::map_window_show_system,
+                map_window::map_window_click_system.before(map_screen::update_map_view),
+                map_window::map_window_buttons_system,
+                map_window::map_window_names_system.after(map_screen::update_map_view),
             ),
         );
         app.add_systems(Update, apply_dev_hud_visibility);
