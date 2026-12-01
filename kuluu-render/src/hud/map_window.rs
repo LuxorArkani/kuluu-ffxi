@@ -56,6 +56,28 @@ const FULL_PCT: f32 = 100.0;
 #[derive(Component)]
 pub struct MapWindow;
 
+/// The thumb of the scrollbar of the list.
+#[derive(Component)]
+pub struct MapListThumb;
+
+/// The name of the marker under the pointer on the minimap.
+#[derive(Component)]
+pub struct MinimapHoverName;
+
+/// The player selected a row of the list with the pointer. The client crate does what the
+/// confirm key does on that row.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MapRowActivated {
+    pub mode: MapSubMode,
+    pub index: usize,
+}
+
+const HANDLE_FILL: Color = Color::srgba(0.710, 0.639, 0.478, 0.55);
+const SCROLL_TRACK_WIDTH_PX: f32 = 5.0;
+const SCROLL_RADIUS_PX: f32 = 2.0;
+/// The rows that one step of the wheel moves the list.
+const WHEEL_ROWS: usize = 3;
+
 /// The corner of the map that changes the size of the map.
 #[derive(Component)]
 pub struct MapResizeHandle;
@@ -162,6 +184,7 @@ fn spawn_surface(body: &mut ChildSpawnerCommands, placeholder: Handle<Image>, si
                 ..default()
             },
             BorderColor::all(palette::EDGE),
+            BackgroundColor(HANDLE_FILL),
         ));
     });
 }
@@ -170,6 +193,7 @@ fn spawn_panel(body: &mut ChildSpawnerCommands) {
     body.spawn((
         MapPanelRoot,
         HudHideExempt,
+        RelativeCursorPosition::default(),
         Node {
             width: Val::Px(PANEL_WIDTH_PX),
             flex_shrink: 0.0,
@@ -179,6 +203,32 @@ fn spawn_panel(body: &mut ChildSpawnerCommands) {
         },
     ))
     .with_children(|col| {
+        col.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                right: Val::Px(0.0),
+                top: Val::Px(0.0),
+                width: Val::Px(SCROLL_TRACK_WIDTH_PX),
+                height: Val::Percent(FULL_PCT),
+                ..default()
+            },
+            Pickable::IGNORE,
+        ))
+        .with_children(|track| {
+            track.spawn((
+                MapListThumb,
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(0.0),
+                    width: Val::Percent(FULL_PCT),
+                    border_radius: BorderRadius::all(Val::Px(SCROLL_RADIUS_PX)),
+                    display: Display::None,
+                    ..default()
+                },
+                BackgroundColor(palette::SCROLL_THUMB),
+                Pickable::IGNORE,
+            ));
+        });
         col.spawn((
             MapPanelTitle,
             Text::new(WINDOW_TITLE),
@@ -251,6 +301,28 @@ fn spawn_footer(window: &mut ChildSpawnerCommands) {
                         ));
                     });
             }
+            footer.spawn((
+                Node {
+                    flex_grow: 1.0,
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ));
+            footer.spawn((
+                MapResizeHandle,
+                Node {
+                    width: Val::Px(HANDLE_SIZE_PX),
+                    height: Val::Px(HANDLE_SIZE_PX),
+                    border: UiRect {
+                        right: Val::Px(2.0),
+                        bottom: Val::Px(2.0),
+                        ..default()
+                    },
+                    ..default()
+                },
+                BorderColor::all(palette::EDGE),
+                BackgroundColor(HANDLE_FILL),
+            ));
         });
 }
 
@@ -357,6 +429,8 @@ pub fn map_window_pointer_system(
     parents: Query<&ChildOf>,
     surfaces: Query<&RelativeCursorPosition, With<MapScreenRoot>>,
     surface_marks: Query<(), With<MapScreenRoot>>,
+    panels: Query<&RelativeCursorPosition, (With<MapPanelRoot>, Without<MapScreenRoot>)>,
+    extent: Res<map_screen::MapPanelExtent>,
     handles: Query<(), With<MapResizeHandle>>,
     minimap_state: Res<MinimapState>,
     minimap_mode: Res<MinimapMode>,
@@ -395,6 +469,16 @@ pub fn map_window_pointer_system(
         }
         pointer.wheel = 0.0;
     }
+    let over_list = panels.single().is_ok_and(|panel| panel.cursor_over());
+    if over_list && wheel_delta != 0.0 && extent.total > 0 {
+        let last = extent.total - 1;
+        map_state.cursor = if wheel_delta > 0.0 {
+            map_state.cursor.saturating_sub(WHEEL_ROWS)
+        } else {
+            (map_state.cursor + WHEEL_ROWS).min(last)
+        };
+        pointer.wheel = 0.0;
+    }
     let size_px = graphics.map_window.clamped().size_px;
     for (entity, delta) in dragged {
         let hit = chain(entity, &parents);
@@ -426,6 +510,7 @@ pub fn map_window_click_system(
     catalog: Res<ChangeMapCatalog>,
     mut map_state: ResMut<MapScreenState>,
     mut filters: ResMut<MarkerFilters>,
+    mut activated: MessageWriter<MapRowActivated>,
 ) {
     let clicked: Vec<Entity> = clicks
         .read()
@@ -477,9 +562,20 @@ pub fn map_window_click_system(
             MapSubMode::Command => {
                 if index < COMMAND_ROWS.len() {
                     map_state.cursor = index;
+                    activated.write(MapRowActivated {
+                        mode: MapSubMode::Command,
+                        index,
+                    });
                 }
             }
-            MapSubMode::WideScan | MapSubMode::Markers => map_state.cursor = index,
+            MapSubMode::WideScan => {
+                map_state.cursor = index;
+                activated.write(MapRowActivated {
+                    mode: MapSubMode::WideScan,
+                    index,
+                });
+            }
+            MapSubMode::Markers => map_state.cursor = index,
         }
     }
 }
@@ -510,9 +606,30 @@ pub fn map_window_buttons_system(
     filters: Res<MarkerFilters>,
     map_state: Res<MapScreenState>,
     mut buttons: Query<(&MapButton, &Hovered, &mut BackgroundColor, &mut BorderColor)>,
+    extent: Res<map_screen::MapPanelExtent>,
+    mut thumbs: Query<&mut Node, With<MapListThumb>>,
 ) {
     if !crate::hud::menu::root_grouped() || !map_open(&mode) {
         return;
+    }
+    if let Ok(mut thumb) = thumbs.single_mut() {
+        let long = extent.total > PANEL_ROWS;
+        let display = if long { Display::Flex } else { Display::None };
+        if thumb.display != display {
+            thumb.display = display;
+        }
+        if long {
+            let total = extent.total as f32;
+            let start = map_screen::panel_scroll_start(map_state.cursor) as f32;
+            let height = Val::Percent(PANEL_ROWS as f32 / total * FULL_PCT);
+            let top = Val::Percent((start / total * FULL_PCT).min(FULL_PCT));
+            if thumb.height != height {
+                thumb.height = height;
+            }
+            if thumb.top != top {
+                thumb.top = top;
+            }
+        }
     }
     for (button, hovered, mut background, mut border) in &mut buttons {
         let on = match button {
@@ -614,6 +731,81 @@ pub fn map_window_names_system(
             let record = snap.entities.iter().find(|e| e.id == entity.id)?;
             let category = match record.kind {
                 kuluu_snapshot::EntityKind::Pc if others.contains(&record.id) => {
+                    MarkerCategory::Party
+                }
+                kuluu_snapshot::EntityKind::Pc => MarkerCategory::Pc,
+                kuluu_snapshot::EntityKind::Npc => MarkerCategory::Npc,
+                kuluu_snapshot::EntityKind::Mob => MarkerCategory::Mob,
+                kuluu_snapshot::EntityKind::Pet => MarkerCategory::Pet,
+                kuluu_snapshot::EntityKind::Other => return None,
+            };
+            if !filters.is_visible(category) {
+                return None;
+            }
+            Some((record.name.clone()?, on_map(transform.translation)?))
+        });
+        own.into_iter()
+            .chain(seen)
+            .map(|(name, at)| (name, at, at.distance(cursor)))
+            .filter(|(_, _, distance)| *distance <= HOVER_REACH_PX)
+            .min_by(|a, b| a.2.total_cmp(&b.2))
+    });
+    if let Some((name, _, _)) = &nearest {
+        if **text != *name {
+            **text = name.clone();
+        }
+    }
+    place(&mut node, nearest.map(|(_, at, _)| at + NAME_OFFSET_PX));
+}
+
+/// The minimap gets a text for the name of the marker under the pointer.
+pub fn spawn_minimap_hover_name(
+    roots: Query<Entity, Added<crate::minimap::MinimapRoot>>,
+    mut commands: Commands,
+) {
+    for root in &roots {
+        commands.spawn((name_tag(MinimapHoverName), ChildOf(root)));
+    }
+}
+
+/// Shows the name of the marker under the pointer on the minimap.
+pub fn minimap_hover_name_system(
+    state: Res<SceneState>,
+    view: Res<crate::minimap::MinimapView>,
+    filters: Res<MarkerFilters>,
+    roots: Query<&RelativeCursorPosition, With<crate::minimap::MinimapRoot>>,
+    q_self: Query<&Transform, With<IsSelf>>,
+    q_entities: Query<(&Transform, &WorldEntity), Without<IsSelf>>,
+    mut hover_q: Query<(&mut Text, &mut Node), With<MinimapHoverName>>,
+) {
+    let Ok((mut text, mut node)) = hover_q.single_mut() else {
+        return;
+    };
+    let size_px = crate::minimap::MINIMAP_UI_SIZE_PX;
+    let snap = &state.snapshot;
+    let on_map = |world: Vec3| {
+        view.visible_aabb
+            .and_then(|aabb| aabb.world_to_uv_or_offscreen(world))
+            .map(|uv| uv * size_px)
+    };
+    let cursor = roots
+        .single()
+        .ok()
+        .filter(|cursor| cursor.cursor_over())
+        .and_then(|cursor| cursor.normalized)
+        .map(|centred| (centred + Vec2::splat(0.5)) * size_px);
+    let nearest = cursor.and_then(|cursor| {
+        let own = q_self
+            .single()
+            .ok()
+            .and_then(|transform| on_map(transform.translation))
+            .map(|at| (SELF_NAME.to_string(), at));
+        let seen = q_entities.iter().filter_map(|(transform, entity)| {
+            let record = snap.entities.iter().find(|e| e.id == entity.id)?;
+            let category = match record.kind {
+                kuluu_snapshot::EntityKind::Pc
+                    if snap.party.iter().any(|member| member.id == record.id) =>
+                {
                     MarkerCategory::Party
                 }
                 kuluu_snapshot::EntityKind::Pc => MarkerCategory::Pc,

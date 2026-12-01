@@ -304,7 +304,8 @@ pub fn update_entity_hover_card_system(
     state: Res<SceneState>,
     pointer: Res<MousePointer>,
     ui_scale: Res<UiScale>,
-    mut card_q: Query<&mut Node, With<EntityHoverCard>>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    mut card_q: Query<(&mut Node, &ComputedNode), With<EntityHoverCard>>,
     mut name_q: Query<
         &mut Text,
         (
@@ -346,7 +347,7 @@ pub fn update_entity_hover_card_system(
         ),
     >,
 ) {
-    let Ok(mut card) = card_q.single_mut() else {
+    let Ok((mut card, computed)) = card_q.single_mut() else {
         return;
     };
 
@@ -371,7 +372,20 @@ pub fn update_entity_hover_card_system(
         card.display = Display::Flex;
     }
     if let Some(pos) = pointer.cursor_pos {
-        let ui_pos = (pos + CARD_OFFSET_PX) / ui_scale.0;
+        let mut ui_pos = (pos + CARD_OFFSET_PX) / ui_scale.0;
+        // A card that does not fit below and to the right of the pointer goes to the other side
+        // of the pointer, so that the full card stays in the window.
+        if let Ok(window) = windows.single() {
+            let size = computed.size() * computed.inverse_scale_factor();
+            let limit = window.size() / ui_scale.0 - size;
+            let other_side = (pos - CARD_OFFSET_PX) / ui_scale.0 - size;
+            if ui_pos.x > limit.x {
+                ui_pos.x = other_side.x.max(0.0);
+            }
+            if ui_pos.y > limit.y {
+                ui_pos.y = other_side.y.max(0.0);
+            }
+        }
         let want_left = Val::Px(ui_pos.x);
         let want_top = Val::Px(ui_pos.y);
         if card.left != want_left {

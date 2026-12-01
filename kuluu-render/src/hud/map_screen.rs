@@ -310,6 +310,12 @@ pub struct MapPanelRow {
     pub slot: usize,
 }
 
+/// The count of rows in the list of the map, for the scrollbar of the map window.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct MapPanelExtent {
+    pub total: usize,
+}
+
 /// The Map screen is on top of the menu stack.
 pub fn map_open(mode: &InputMode) -> bool {
     matches!(
@@ -1200,6 +1206,7 @@ pub(crate) fn update_map_widescan_dots(
     q_local: Query<(&Transform, &WorldEntity), Without<IsSelf>>,
     mut q_dot: Query<&mut Node, (With<MapWidescanDot>, Without<MapWidescanCursorMarker>)>,
     mut cursor_q: Query<&mut Node, (With<MapWidescanCursorMarker>, Without<MapWidescanDot>)>,
+    mut scan: Local<Option<(Vec<(u16, i16, i16)>, Vec3)>>,
 ) {
     let snap = &scene_state.snapshot;
     let live_zone = snap.zone_id.unwrap_or(0);
@@ -1225,6 +1232,19 @@ pub(crate) fn update_map_widescan_dots(
         return;
     };
 
+    // The server gives each entry as an offset from the character at the time of the scan. The
+    // character can move after the scan, so the offsets are from the place of the scan.
+    let entries: Vec<(u16, i16, i16)> = snap
+        .widescan
+        .entries
+        .iter()
+        .map(|e| (e.act_index, e.rel_x, e.rel_z))
+        .collect();
+    if scan.as_ref().is_none_or(|(seen, _)| *seen != entries) {
+        *scan = Some((entries, self_t.translation));
+    }
+    let origin = scan.as_ref().map_or(self_t.translation, |(_, at)| *at);
+
     let selected_uv = {
         let rows = widescan_rows(snap);
         rows.get(map_state.cursor).and_then(|row| {
@@ -1237,7 +1257,7 @@ pub(crate) fn update_map_widescan_dots(
                         .entries
                         .iter()
                         .find(|e| e.act_index == row.act_index)
-                        .map(|e| widescan_dot_world(self_t.translation, e.rel_x, e.rel_z))
+                        .map(|e| widescan_dot_world(origin, e.rel_x, e.rel_z))
                 })?;
             aabb.world_to_uv_or_offscreen(world)
         })
@@ -1246,16 +1266,20 @@ pub(crate) fn update_map_widescan_dots(
         set_overlay_marker(&mut node, selected_uv);
     }
 
-    let local: std::collections::HashSet<u16> =
-        q_local.iter().map(|(_, we)| we.act_index).collect();
     let mut seen: std::collections::HashSet<u16> =
         std::collections::HashSet::with_capacity(snap.widescan.entries.len());
     let half = WIDESCAN_DOT_PX * 0.5;
     for e in &snap.widescan.entries {
-        if local.contains(&e.act_index) || widescan_entry_hidden(e, snap) {
+        if widescan_entry_hidden(e, snap) {
             continue;
         }
-        let world = widescan_dot_world(self_t.translation, e.rel_x, e.rel_z);
+        // An entity in view has its live place. The dot stays when the marker filters hide the
+        // live marker of the entity.
+        let world = q_local
+            .iter()
+            .find(|(_, we)| we.act_index == e.act_index)
+            .map(|(t, _)| t.translation)
+            .unwrap_or_else(|| widescan_dot_world(origin, e.rel_x, e.rel_z));
         let Some(uv) = aabb.world_to_uv_or_offscreen(world) else {
             continue;
         };
@@ -1380,6 +1404,7 @@ pub(crate) fn update_map_panel(
     map_markers: Res<MapMarkers>,
     catalog: Res<ChangeMapCatalog>,
     resolver: Option<Res<ZoneNameResolver>>,
+    mut extent: ResMut<MapPanelExtent>,
     mut panel_root_q: Query<&mut Node, (With<MapPanelRoot>, Without<MapPanelRow>)>,
     mut title_q: Query<
         &mut Text,
@@ -1469,6 +1494,9 @@ pub(crate) fn update_map_panel(
 
     let markers = map_markers.for_zone(zone);
     let rows = panel_rows(&map_state, snap, markers, &catalog, &zone_name);
+    if extent.total != rows.len() {
+        extent.total = rows.len();
+    }
 
     let start = panel_scroll_start(map_state.cursor);
 
@@ -1831,7 +1859,8 @@ mod tests {
                 .init_resource::<ViewedMap>()
                 .init_resource::<MapScreenDots>()
                 .init_resource::<MapMarkers>()
-                .init_resource::<ChangeMapCatalog>();
+                .init_resource::<ChangeMapCatalog>()
+                .init_resource::<MapPanelExtent>();
             app.world_mut().run_system_once(spawn_map_screen).unwrap();
             app
         }

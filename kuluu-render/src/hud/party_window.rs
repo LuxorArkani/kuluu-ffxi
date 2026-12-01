@@ -262,6 +262,7 @@ pub fn context_entries(
         ] {
             entries.push((label.to_string(), ContextAction::OpenWindow(window)));
         }
+        entries.push(("Check".to_string(), ContextAction::Check(id)));
     }
     if !is_self {
         entries.push(("Target".to_string(), ContextAction::Target(id)));
@@ -1629,7 +1630,14 @@ mod tests {
         let solo = snapshot(vec![member(ME, "Me", false)]);
         assert_eq!(
             labels(&context_entries(&solo, None, ME)),
-            vec!["Character", "Equipment", "Items", "Spellbook", "Set focus"]
+            vec![
+                "Character",
+                "Equipment",
+                "Items",
+                "Spellbook",
+                "Check",
+                "Set focus"
+            ]
         );
         let party = snapshot(vec![
             member(ME, "Me", false),
@@ -1642,6 +1650,7 @@ mod tests {
                 "Equipment",
                 "Items",
                 "Spellbook",
+                "Check",
                 "Set focus",
                 "Leave party"
             ]

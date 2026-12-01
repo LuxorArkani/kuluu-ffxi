@@ -127,12 +127,15 @@ fn grouped_modes_system(
     match &*mode {
         InputMode::Check => *mode = InputMode::World,
         InputMode::TargetAction(_) => {
-            let Some(id) = target
-                .id
-                .filter(|id| scene.snapshot.self_char_id == Some(*id))
-            else {
+            // With no target, the quick menu has only entries that the action bar and the
+            // windows give.
+            let Some(id) = target.id else {
+                *mode = InputMode::World;
                 return;
             };
+            if scene.snapshot.self_char_id != Some(id) {
+                return;
+            }
             let centre = windows.single().map(|window| window.size() / 2.0).ok();
             if let Some(at) = pointer.cursor_pos.or(centre) {
                 menu.open_for(&scene.snapshot, focus.id, id, at);
@@ -144,7 +147,10 @@ fn grouped_modes_system(
 }
 
 pub fn register(app: &mut App) {
-    app.add_systems(Update, (grouped_modes_system, check_wares_system));
+    app.add_systems(
+        Update,
+        (grouped_modes_system, check_wares_system, map_row_system),
+    );
     app.add_systems(
         Update,
         (
@@ -189,5 +195,44 @@ fn check_wares_system(
     {
         screen.reset();
         *mode = InputMode::Bazaar;
+    }
+}
+
+/// A click on a row of the map list does what the confirm key does on that row.
+fn map_row_system(
+    mut rows: MessageReader<kuluu_render::hud::map_window::MapRowActivated>,
+    cmd_tx: Option<Res<CommandTx>>,
+    scene: Res<SceneState>,
+    mut map_state: ResMut<kuluu_render::hud::map_screen::MapScreenState>,
+) {
+    use kuluu_render::hud::map_screen::{widescan_rows, MapSubMode, COMMAND_ROWS};
+    for row in rows.read() {
+        let command = match row.mode {
+            MapSubMode::Command => {
+                let Some((_, sub)) = COMMAND_ROWS.get(row.index) else {
+                    continue;
+                };
+                map_state.mode = *sub;
+                map_state.command_cursor = row.index;
+                map_state.cursor = 0;
+                match sub {
+                    MapSubMode::WideScan => Some(AgentCommand::WidescanRequest),
+                    MapSubMode::Markers => {
+                        map_state.map_cursor = Some(Vec2::splat(0.5));
+                        None
+                    }
+                    MapSubMode::Command | MapSubMode::ChangeMap => None,
+                }
+            }
+            MapSubMode::WideScan => widescan_rows(&scene.snapshot).get(row.index).map(|entry| {
+                AgentCommand::WidescanTrack {
+                    act_index: entry.act_index,
+                }
+            }),
+            MapSubMode::Markers | MapSubMode::ChangeMap => None,
+        };
+        if let (Some(command), Some(cmd_tx)) = (command, cmd_tx.as_ref()) {
+            let _ = cmd_tx.0.try_send(command);
+        }
     }
 }

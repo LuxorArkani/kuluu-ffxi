@@ -369,6 +369,8 @@ impl Plugin for HudPlugin {
             app.init_resource::<map_screen::ViewedMap>();
             app.init_resource::<map_screen::MapView>();
             app.init_resource::<map_screen::ChangeMapCatalog>();
+            app.init_resource::<map_screen::MapPanelExtent>();
+            app.add_message::<map_window::MapRowActivated>();
             app.add_systems(
                 Update,
                 map_window::map_window_pointer_system
@@ -670,6 +672,8 @@ impl Plugin for HudPlugin {
                 map_window::map_window_show_system,
                 map_window::map_window_click_system.before(map_screen::update_map_view),
                 map_window::map_window_buttons_system,
+                map_window::spawn_minimap_hover_name,
+                map_window::minimap_hover_name_system,
                 map_window::map_window_names_system.after(map_screen::update_map_view),
             ),
         );
