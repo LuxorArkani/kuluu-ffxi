@@ -163,6 +163,15 @@ pub mod c2s {
     // GROUP_LIST (0x0DD) for every member. The retail client sends this on zone-in
     // to guarantee the party HUD gets a clean refresh.
     pub const GROUP_LIST_REQ: u16 = 0x076;
+
+    // The party action packets, vendor/server/src/map/packets/c2s/:
+    // 0x06e_group_solicit_req.h (invite), 0x06f_group_leave.h, 0x071_group_strike.h (kick),
+    // 0x074_group_solicit_res.h (answer an invite), 0x077_group_change2.h (set the leader).
+    pub const GROUP_SOLICIT_REQ: u16 = 0x06E;
+    pub const GROUP_LEAVE: u16 = 0x06F;
+    pub const GROUP_STRIKE: u16 = 0x071;
+    pub const GROUP_SOLICIT_RES: u16 = 0x074;
+    pub const GROUP_CHANGE2: u16 = 0x077;
 }
 
 /// Wide-scan (tracking) State bytes shared by the s2c 0x0F5/0x0F6 decoders and
@@ -478,6 +487,18 @@ pub mod s2c {
     // GP_SERV_COMMAND_CLISTATUS2, vendor/server/src/map/packets/s2c/0x062_clistatus2.h.
     // Self-character skill table: combat, magic, and craft skills.
     pub const CLISTATUS2: u16 = 0x062;
+
+    // GP_SERV_COMMAND_GROUP_EFFECTS, vendor/server/src/map/packets/s2c/0x076_group_effects.h.
+    // The status icons of the other party members.
+    pub const GROUP_EFFECTS: u16 = 0x076;
+
+    // GP_SERV_COMMAND_GROUP_SOLICIT_REQ, vendor/server/src/map/packets/s2c/0x0dc_group_solicit_req.h.
+    // A player invites the character to a party or an alliance.
+    pub const GROUP_SOLICIT_REQ: u16 = 0x0DC;
+
+    // GP_SERV_COMMAND_GROUP_SOLICIT_NO, vendor/server/src/map/packets/s2c/0x0de_group_solicit_no.h.
+    // The pending invite is gone.
+    pub const GROUP_SOLICIT_NO: u16 = 0x0DE;
 
     // GP_SERV_COMMAND_FISH, vendor/server/src/map/enums/packet_s2c.h. Sent to start
     // the fishing mini-game with the hooked fish's stats.

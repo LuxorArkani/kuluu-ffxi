@@ -25,7 +25,7 @@ pub struct StatusIconCache {
 }
 
 impl StatusIconCache {
-    fn ensure(
+    pub(crate) fn ensure(
         &mut self,
         status_id: u16,
         dat_root: &StatusIconDatRoot,

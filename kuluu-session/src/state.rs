@@ -433,6 +433,41 @@ impl From<ffxi_proto::decode::JobInfo> for JobInfoState {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartyEffects {
+    pub id: u32,
+    pub icons: Vec<u16>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartyInvite {
+    pub from_id: u32,
+    pub from_name: String,
+    pub alliance: bool,
+}
+
+/// A party action of the player. Each one is a c2s packet:
+/// vendor/server/src/map/packets/c2s/0x06e, 0x06f, 0x071, 0x074, 0x077.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum PartyOp {
+    Invite {
+        target_id: u32,
+        target_index: u16,
+    },
+    Leave,
+    /// The server finds the member by name: the id and the index in the packet are 0.
+    Kick {
+        name: String,
+    },
+    MakeLeader {
+        name: String,
+    },
+    AnswerInvite {
+        accept: bool,
+    },
+}
+
 fn unix_now_secs() -> u32 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -627,6 +662,14 @@ pub struct SessionState {
     /// lands. See ffxi_proto::decode::CliStatus2.
     #[serde(default)]
     pub skills: Vec<u16>,
+
+    /// The status icons of the other party members, from s2c 0x076 GROUP_EFFECTS.
+    #[serde(default)]
+    pub party_effects: Vec<PartyEffects>,
+
+    /// The party invite that waits for an answer, from s2c 0x0DC GROUP_SOLICIT_REQ.
+    #[serde(default)]
+    pub party_invite: Option<PartyInvite>,
 
     /// 2F-unlock bit from the self 0x067 CharSync
     /// (vendor/server/src/map/packets/char_sync.cpp CCharSyncPacket::CCharSyncPacket); `None` until one lands.
@@ -2533,6 +2576,16 @@ impl SessionState {
                 self.skills.clone_from(skills);
                 changed
             }
+            AgentEvent::PartyEffectsUpdated { members } => {
+                let changed = self.party_effects != *members;
+                self.party_effects.clone_from(members);
+                changed
+            }
+            AgentEvent::PartyInviteChanged { invite } => {
+                let changed = self.party_invite != *invite;
+                self.party_invite.clone_from(invite);
+                changed
+            }
             AgentEvent::MogHouse2fUnlockUpdated { unlocked } => {
                 let changed = self.mh_2f_unlocked != Some(*unlocked);
                 self.mh_2f_unlocked = Some(*unlocked);
@@ -2948,6 +3001,14 @@ pub enum AgentEvent {
 
     SkillsUpdated {
         skills: Vec<u16>,
+    },
+
+    PartyEffectsUpdated {
+        members: Vec<PartyEffects>,
+    },
+
+    PartyInviteChanged {
+        invite: Option<PartyInvite>,
     },
 
     MogHouse2fUnlockUpdated {
@@ -3828,6 +3889,10 @@ pub enum AgentCommand {
 
     Heal {
         mode: HealMode,
+    },
+
+    Party {
+        op: PartyOp,
     },
 
     /// Begin fishing (`/fish`). The reactor casts and then drives the mini-game protocol.

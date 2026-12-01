@@ -122,6 +122,19 @@ pub fn state_to_snapshot(s: &SessionState) -> wire::SceneSnapshot {
             .map(|info| info.job_levels.to_vec())
             .unwrap_or_default(),
         skills: s.skills.clone(),
+        party_effects: s
+            .party_effects
+            .iter()
+            .map(|member| wire::PartyMemberEffects {
+                id: member.id,
+                icons: member.icons.clone(),
+            })
+            .collect(),
+        party_invite: s.party_invite.as_ref().map(|invite| wire::PartyInvite {
+            from_id: invite.from_id,
+            from_name: invite.from_name.clone(),
+            alliance: invite.alliance,
+        }),
         death_menu_offer: s.death_menu_offer.map(|offer| match offer {
             ffxi_proto::decode::DeathMenuOffer::Raise => wire::DeathMenuOffer::Raise,
             ffxi_proto::decode::DeathMenuOffer::Tractor => wire::DeathMenuOffer::Tractor,

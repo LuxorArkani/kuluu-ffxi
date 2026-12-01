@@ -156,10 +156,24 @@ fn command_line(
     }
 }
 
+/// The command line of a slot with the focus target as its target. The id of the entity goes in
+/// the line: the command path takes an id where it takes a target token.
+fn focus_command_line(action: &SlotAction, focus: u32) -> Result<String, String> {
+    match action {
+        SlotAction::Spell(id) => Ok(format!("/magic {id} {focus}")),
+        SlotAction::Ability(id) => Ok(format!("/jobability {id} {focus}")),
+        SlotAction::WeaponSkill(id) => Ok(format!("/weaponskill {id} {focus}")),
+        SlotAction::Item(_) | SlotAction::Command(_) => {
+            Err(format!("{} does not take a focus target.", action.label()))
+        }
+    }
+}
+
 fn action_bar_use_system(
     mut uses: MessageReader<ActionBarUse>,
     bar: Res<ActionBar>,
     target: Res<Target>,
+    focus: Res<kuluu_render::hud::party_window::FocusTarget>,
     mut state: ResMut<SceneState>,
     mut queue: ResMut<QueuedCommandLines>,
 ) {
@@ -167,6 +181,17 @@ fn action_bar_use_system(
         let Some(action) = bar.slots.get(used.slot).and_then(Option::as_ref) else {
             continue;
         };
+        if used.focus {
+            let line = match focus.id {
+                Some(id) => focus_command_line(action, id),
+                None => Err("No focus target.".to_string()),
+            };
+            match line {
+                Ok(line) => queue.0.push(line),
+                Err(notice) => super::text_input::push_system_chat_line(&mut state, notice),
+            }
+            continue;
+        }
         let kind = target.id.and_then(|id| {
             state
                 .snapshot
@@ -243,6 +268,13 @@ mod tests {
     fn a_helpful_spell_goes_to_a_player_that_is_the_target() {
         let line = command_line(&SlotAction::Spell(CURE), &snap(), Some(EntityKind::Pc));
         assert_eq!(line.unwrap(), "/magic 1 <t>");
+    }
+
+    #[test]
+    fn a_focus_cast_names_the_focus_by_its_id() {
+        let line = focus_command_line(&SlotAction::Spell(CURE), 16_777_300);
+        assert_eq!(line.unwrap(), "/magic 1 16777300");
+        assert!(focus_command_line(&SlotAction::Command("/heal".into()), 1).is_err());
     }
 
     #[test]

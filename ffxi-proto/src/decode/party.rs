@@ -185,9 +185,12 @@ impl PartyAttrs {
         })
     }
 
+    /// The server sends the name with its length rounded up to 4 bytes, not the 16 bytes of the
+    /// struct (vendor/server/src/map/packets/s2c/0x0dd_group_list.cpp sets the packet size from
+    /// the name). The fixed part of the packet is all that must be there.
     pub fn decode_group_list(body: &[u8]) -> Result<(Self, PartyListExtra), DecodeError> {
-        if body.len() < Self::GROUP_LIST_SIZE {
-            return Err(DecodeError::Truncated(Self::GROUP_LIST_SIZE, body.len()));
+        if body.len() < Self::LIST_NAME_OFFSET {
+            return Err(DecodeError::Truncated(Self::LIST_NAME_OFFSET, body.len()));
         }
         let rd32 = |o: usize| u32::from_le_bytes(body[o..o + 4].try_into().unwrap());
         let rd16 = |o: usize| u16::from_le_bytes(body[o..o + 2].try_into().unwrap());
@@ -215,8 +218,8 @@ impl PartyAttrs {
         let is_alliance_leader = (gattr >> lsb::G_ATTR_ALLIANCE_LEADER_FLG_SHIFT)
             & lsb::G_ATTR_ALLIANCE_LEADER_FLG_MASK
             == 1;
-        let name_bytes =
-            &body[Self::LIST_NAME_OFFSET..Self::LIST_NAME_OFFSET + Self::LIST_NAME_LEN];
+        let name_end = body.len().min(Self::GROUP_LIST_SIZE);
+        let name_bytes = &body[Self::LIST_NAME_OFFSET..name_end];
         let n = name_bytes
             .iter()
             .position(|&b| b == 0)
@@ -405,10 +408,10 @@ mod party_attrs_tests {
 
     #[test]
     fn party_attrs_group_list_truncated_errors() {
-        let buf = vec![0u8; 40];
+        let buf = vec![0u8; 30];
         assert!(matches!(
             PartyAttrs::decode_group_list(&buf),
-            Err(DecodeError::Truncated(52, 40))
+            Err(DecodeError::Truncated(36, 30))
         ));
     }
 }
@@ -487,5 +490,152 @@ mod group_tbl_tests {
             GroupTbl::decode(&[0, 0, 0]),
             Err(DecodeError::Truncated(4, 3))
         ));
+    }
+}
+
+/// The status icons of one party member, from s2c 0x076 GROUP_EFFECTS.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberEffects {
+    pub unique_no: u32,
+    pub act_index: u16,
+    pub icons: Vec<u16>,
+}
+
+/// s2c 0x076 GP_SERV_COMMAND_GROUP_EFFECTS: the status icons of up to five other party members.
+/// vendor/server/src/map/packets/s2c/0x076_group_effects.h `partymemberbuffs_t`: UniqueNo u32,
+/// ActIndex u16, padding u16, Bits u64, Buffs[32]. An icon id is the byte of its slot, with the
+/// two bits of the slot in `Bits` above it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupEffects {
+    pub members: Vec<MemberEffects>,
+}
+
+impl GroupEffects {
+    pub const MEMBER_COUNT: usize = 5;
+    pub const ICON_SLOTS: usize = 32;
+    /// The server leaves this id in a slot that has no status.
+    pub const NO_ICON: u16 = 0xFF;
+
+    pub(crate) const MEMBER_LEN: usize = 48;
+    pub(crate) const ACT_INDEX_OFFSET: usize = 4;
+    pub(crate) const BITS_OFFSET: usize = 8;
+    pub(crate) const BUFFS_OFFSET: usize = 16;
+    pub(crate) const MIN_LEN: usize = Self::MEMBER_COUNT * Self::MEMBER_LEN;
+
+    const HIGH_BITS_PER_SLOT: usize = 2;
+    const HIGH_BITS_MASK: u64 = 0b11;
+    const HIGH_BITS_SHIFT: u32 = 8;
+
+    pub fn decode(body: &[u8]) -> Result<Self, DecodeError> {
+        if body.len() < Self::MIN_LEN {
+            return Err(DecodeError::Truncated(Self::MIN_LEN, body.len()));
+        }
+        let mut members = Vec::new();
+        for member in body[..Self::MIN_LEN].chunks_exact(Self::MEMBER_LEN) {
+            let unique_no = u32::from_le_bytes([member[0], member[1], member[2], member[3]]);
+            if unique_no == 0 {
+                continue;
+            }
+            let at = Self::ACT_INDEX_OFFSET;
+            let act_index = u16::from_le_bytes([member[at], member[at + 1]]);
+            let mut bits = [0u8; 8];
+            bits.copy_from_slice(&member[Self::BITS_OFFSET..Self::BITS_OFFSET + 8]);
+            let bits = u64::from_le_bytes(bits);
+            let icons = (0..Self::ICON_SLOTS)
+                .map(|slot| {
+                    let high = (bits >> (slot * Self::HIGH_BITS_PER_SLOT)) & Self::HIGH_BITS_MASK;
+                    u16::from(member[Self::BUFFS_OFFSET + slot])
+                        | ((high as u16) << Self::HIGH_BITS_SHIFT)
+                })
+                .filter(|icon| *icon != Self::NO_ICON)
+                .collect();
+            members.push(MemberEffects {
+                unique_no,
+                act_index,
+                icons,
+            });
+        }
+        Ok(Self { members })
+    }
+}
+
+/// s2c 0x0DC GP_SERV_COMMAND_GROUP_SOLICIT_REQ: an invite to a party or an alliance.
+/// vendor/server/src/map/packets/s2c/0x0dc_group_solicit_req.h: UniqueNo u32, ActIndex u16,
+/// AnonFlag u8, Kind u8, sName[16].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupSolicitReq {
+    pub unique_no: u32,
+    pub act_index: u16,
+    /// vendor/server/src/map/enums/party_kind.h: 0 is a party, 5 is an alliance.
+    pub kind: u8,
+    pub name: String,
+}
+
+impl GroupSolicitReq {
+    pub const KIND_ALLIANCE: u8 = 5;
+
+    pub(crate) const ACT_INDEX_OFFSET: usize = 4;
+    pub(crate) const KIND_OFFSET: usize = 7;
+    pub(crate) const NAME_OFFSET: usize = 8;
+    pub(crate) const NAME_LEN: usize = 16;
+    pub(crate) const MIN_LEN: usize = Self::NAME_OFFSET + Self::NAME_LEN;
+
+    pub fn decode(body: &[u8]) -> Result<Self, DecodeError> {
+        if body.len() < Self::MIN_LEN {
+            return Err(DecodeError::Truncated(Self::MIN_LEN, body.len()));
+        }
+        let name = &body[Self::NAME_OFFSET..Self::NAME_OFFSET + Self::NAME_LEN];
+        let end = name.iter().position(|b| *b == 0).unwrap_or(name.len());
+        let at = Self::ACT_INDEX_OFFSET;
+        Ok(Self {
+            unique_no: u32::from_le_bytes([body[0], body[1], body[2], body[3]]),
+            act_index: u16::from_le_bytes([body[at], body[at + 1]]),
+            kind: body[Self::KIND_OFFSET],
+            name: String::from_utf8_lossy(&name[..end]).into_owned(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod party_action_tests {
+    use super::*;
+
+    #[test]
+    fn group_effects_reads_icons_with_their_high_bits() {
+        let mut body = vec![0u8; GroupEffects::MIN_LEN];
+        for member in body.chunks_exact_mut(GroupEffects::MEMBER_LEN) {
+            member[GroupEffects::BUFFS_OFFSET..].fill(0xFF);
+        }
+        body[0..4].copy_from_slice(&77u32.to_le_bytes());
+        body[GroupEffects::BUFFS_OFFSET] = 3;
+        body[GroupEffects::BUFFS_OFFSET + 1] = 0x10;
+        body[GroupEffects::BITS_OFFSET] = 0b0100;
+        let effects = GroupEffects::decode(&body).unwrap();
+        assert_eq!(effects.members.len(), 1);
+        assert_eq!(effects.members[0].unique_no, 77);
+        assert_eq!(effects.members[0].icons, vec![3, 0x110]);
+    }
+
+    #[test]
+    fn group_list_reads_a_name_that_is_shorter_than_the_struct() {
+        const SHORT_NAME_LEN: usize = 8;
+        let mut body = vec![0u8; PartyAttrs::LIST_NAME_OFFSET + SHORT_NAME_LEN];
+        body[0..4].copy_from_slice(&5u32.to_le_bytes());
+        body[PartyAttrs::LIST_NAME_OFFSET..PartyAttrs::LIST_NAME_OFFSET + 6]
+            .copy_from_slice(b"Embers");
+        let (attrs, extra) = PartyAttrs::decode_group_list(&body).unwrap();
+        assert_eq!(attrs.unique_no, 5);
+        assert_eq!(extra.name.as_deref(), Some("Embers"));
+    }
+
+    #[test]
+    fn group_solicit_req_reads_the_name_of_the_inviter() {
+        let mut body = vec![0u8; GroupSolicitReq::MIN_LEN];
+        body[0..4].copy_from_slice(&9u32.to_le_bytes());
+        body[GroupSolicitReq::NAME_OFFSET..GroupSolicitReq::NAME_OFFSET + 5]
+            .copy_from_slice(b"Ayame");
+        let invite = GroupSolicitReq::decode(&body).unwrap();
+        assert_eq!((invite.unique_no, invite.name.as_str()), (9, "Ayame"));
+        assert_ne!(invite.kind, GroupSolicitReq::KIND_ALLIANCE);
     }
 }

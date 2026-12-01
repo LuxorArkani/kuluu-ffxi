@@ -656,6 +656,77 @@ pub(crate) fn build_subpacket_group_list_req(sync: u16) -> Vec<u8> {
     buf
 }
 
+/// The c2s packet of a party action. Each size is the header and the C++ struct, padded to
+/// 4 bytes: vendor/server/src/map/packets/c2s/0x06e, 0x06f, 0x071, 0x074, 0x077.
+pub(crate) fn build_subpacket_party(sync: u16, op: &crate::state::PartyOp) -> Vec<u8> {
+    use crate::state::PartyOp;
+    use ffxi_proto::map::c2s;
+    const HEADER_LEN: usize = 4;
+    const WORD_LEN: usize = 4;
+    const KIND_PARTY: u8 = 0;
+    const CHANGE_SET_PARTY_LEADER: u8 = 0;
+    const ANSWER_ACCEPT: u8 = 1;
+    const ANSWER_DECLINE: u8 = 0;
+    const KICK_NAME_OFFSET: usize = 12;
+    const KICK_NAME_LEN: usize = 15;
+    const LEADER_NAME_OFFSET: usize = 4;
+    const LEADER_NAME_LEN: usize = 16;
+    const LEADER_KIND_OFFSET: usize = 20;
+    const LEADER_CHANGE_OFFSET: usize = 21;
+
+    let packet = |opcode: u16, body_len: usize| {
+        let len = (HEADER_LEN + body_len).next_multiple_of(WORD_LEN);
+        let mut buf = vec![0u8; len];
+        let words = (len / WORD_LEN) as u16;
+        buf[0..HEADER_LEN].copy_from_slice(&build_subpacket_header(opcode, words, sync));
+        buf
+    };
+    let put_name = |buf: &mut [u8], at: usize, max: usize, name: &str| {
+        let bytes = name.as_bytes();
+        let n = bytes.len().min(max);
+        buf[at..at + n].copy_from_slice(&bytes[..n]);
+    };
+    match op {
+        PartyOp::Invite {
+            target_id,
+            target_index,
+        } => {
+            let mut buf = packet(c2s::GROUP_SOLICIT_REQ, 8);
+            buf[4..8].copy_from_slice(&target_id.to_le_bytes());
+            buf[8..10].copy_from_slice(&target_index.to_le_bytes());
+            buf[10] = KIND_PARTY;
+            buf
+        }
+        PartyOp::Leave => {
+            let mut buf = packet(c2s::GROUP_LEAVE, 1);
+            buf[4] = KIND_PARTY;
+            buf
+        }
+        PartyOp::Kick { name } => {
+            let mut buf = packet(c2s::GROUP_STRIKE, 8 + KICK_NAME_LEN);
+            buf[10] = KIND_PARTY;
+            put_name(&mut buf, KICK_NAME_OFFSET, KICK_NAME_LEN, name);
+            buf
+        }
+        PartyOp::MakeLeader { name } => {
+            let mut buf = packet(c2s::GROUP_CHANGE2, LEADER_NAME_LEN + 2);
+            put_name(&mut buf, LEADER_NAME_OFFSET, LEADER_NAME_LEN, name);
+            buf[LEADER_KIND_OFFSET] = KIND_PARTY;
+            buf[LEADER_CHANGE_OFFSET] = CHANGE_SET_PARTY_LEADER;
+            buf
+        }
+        PartyOp::AnswerInvite { accept } => {
+            let mut buf = packet(c2s::GROUP_SOLICIT_RES, 4);
+            buf[4] = if *accept {
+                ANSWER_ACCEPT
+            } else {
+                ANSWER_DECLINE
+            };
+            buf
+        }
+    }
+}
+
 pub(crate) fn build_subpacket_zone_transition(sync: u16) -> Vec<u8> {
     let mut buf = vec![0u8; 8];
     buf[0..4].copy_from_slice(&build_subpacket_header(

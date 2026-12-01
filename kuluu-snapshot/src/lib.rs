@@ -1061,6 +1061,29 @@ pub struct SceneSnapshot {
     /// until the packet lands. `ffxi_proto::decode::CliStatus2` gives the value layout.
     #[serde(default)]
     pub skills: Vec<u16>,
+
+    /// The status icons of the other party members, from s2c 0x076. The icons of the self
+    /// character are in `status_icons`.
+    #[serde(default)]
+    pub party_effects: Vec<PartyMemberEffects>,
+
+    /// The party invite that waits for an answer, from s2c 0x0DC.
+    #[serde(default)]
+    pub party_invite: Option<PartyInvite>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartyMemberEffects {
+    pub id: u32,
+    pub icons: Vec<u16>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartyInvite {
+    pub from_id: u32,
+    pub from_name: String,
+    /// The invite is to an alliance, not to a party.
+    pub alliance: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -2310,6 +2333,8 @@ mod tests {
             death_menu_offer: None,
             job_levels: Vec::new(),
             skills: Vec::new(),
+            party_effects: Vec::new(),
+            party_invite: None,
         }
     }
 
@@ -2870,12 +2895,14 @@ mod tests {
             "death_menu_offer",
             "job_levels",
             "skills",
+            "party_effects",
+            "party_invite",
         ];
         want.sort();
         assert_eq!(got, want, "SceneSnapshot fields changed: additive-only, update this pin deliberately and rebuild relay consumers together");
     }
 
-    const SNAPSHOT_DEFAULT_POSTCARD_HEX: &str = "00000000000000000000000000000000191900000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
+    const SNAPSHOT_DEFAULT_POSTCARD_HEX: &str = "000000000000000000000000000000001919000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
 
     /// Postcard is positional, not self-describing: field ORDER and TYPES are
     /// the wire format. Any reorder/retype (and any append) changes these

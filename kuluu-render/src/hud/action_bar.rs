@@ -40,14 +40,15 @@ pub const SLOT_KEYS: [(KeyCode, &str); SLOT_COUNT] = [
 ];
 
 /// The keys that stop a slot key from using its slot.
-const SLOT_KEY_BLOCKERS: [KeyCode; 6] = [
+const SLOT_KEY_BLOCKERS: [KeyCode; 4] = [
     KeyCode::ControlLeft,
     KeyCode::ControlRight,
-    KeyCode::AltLeft,
-    KeyCode::AltRight,
     KeyCode::SuperLeft,
     KeyCode::SuperRight,
 ];
+
+/// With one of these keys down, a slot sends its action to the focus target.
+const FOCUS_MODIFIERS: [KeyCode; 2] = [KeyCode::AltLeft, KeyCode::AltRight];
 
 /// What a slot does. The ids are the server's ids for the spell, the job ability, the weapon
 /// skill, and the item.
@@ -112,6 +113,8 @@ pub struct ActionBar {
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ActionBarUse {
     pub slot: usize,
+    /// The action goes to the focus target: the player held the focus modifier.
+    pub focus: bool,
 }
 
 /// The player pressed the Menu button of the bar.
@@ -573,9 +576,10 @@ pub fn action_bar_key_system(
     if keys.any_pressed(SLOT_KEY_BLOCKERS) {
         return;
     }
+    let focus = keys.any_pressed(FOCUS_MODIFIERS);
     for (slot, (key, _)) in SLOT_KEYS.iter().enumerate() {
         if keys.just_pressed(*key) {
-            used.write(ActionBarUse { slot });
+            used.write(ActionBarUse { slot, focus });
         }
     }
 }
@@ -604,7 +608,7 @@ pub fn action_bar_pointer_system(
     slots: Query<(&ActionBarSlot, &Hovered)>,
     menu_buttons: Query<(), With<ActionBarMenuButton>>,
     book_buttons: Query<(), With<ActionBarBookButton>>,
-    sources: Query<&SlotActionSource>,
+    (sources, keys): (Query<&SlotActionSource>, Res<ButtonInput<KeyCode>>),
     mut book: MessageWriter<crate::hud::spellbook::SpellbookToggle>,
     mut bar: ResMut<ActionBar>,
     mut picker: ResMut<ActionBarPicker>,
@@ -635,7 +639,10 @@ pub fn action_bar_pointer_system(
         let filled = bar.slots[slot].is_some();
         match click.button {
             PointerButton::Primary if filled => {
-                used.write(ActionBarUse { slot });
+                used.write(ActionBarUse {
+                    slot,
+                    focus: keys.any_pressed(FOCUS_MODIFIERS),
+                });
             }
             PointerButton::Primary | PointerButton::Secondary => {
                 picker.slot = Some(slot);

@@ -15,6 +15,9 @@ pub fn default_action_system(
     mut requests: MessageReader<DefaultActionRequest>,
     cmd_tx: Option<Res<CommandTx>>,
     mut scene: ResMut<SceneState>,
+    pointer: Res<kuluu_render::MousePointer>,
+    focus: Res<kuluu_render::hud::party_window::FocusTarget>,
+    mut menu: ResMut<kuluu_render::hud::party_window::ContextMenu>,
 ) {
     let Some(request) = requests.read().last().copied() else {
         return;
@@ -31,6 +34,15 @@ pub fn default_action_system(
     else {
         return;
     };
+    // A player has no default action: the menu offers what the character can do with the player.
+    let is_other_player =
+        target.kind == EntityKind::Pc && scene.snapshot.self_char_id != Some(target.id);
+    if is_other_player && kuluu_render::hud::menu::root_grouped() {
+        if let Some(at) = pointer.cursor_pos {
+            menu.open_for(&scene.snapshot, focus.id, target.id, at);
+        }
+        return;
+    }
     let self_pos = scene.snapshot.self_pos.pos;
     let name = target.name.as_deref().unwrap_or("your target");
     let refusal = match target.kind {

@@ -25,6 +25,7 @@ pub mod model_viewer;
 pub mod mouse_actions;
 pub mod nameplate_occlude;
 pub mod navmesh_overlay;
+pub mod party_actions;
 pub mod perf_hud;
 pub mod qos;
 pub mod screenshot;
@@ -741,6 +742,12 @@ pub fn run(args: NativeRunArgs) -> Result<()> {
             kuluu_render::KeyBind::new(KeyCode::F10),
         );
     }
+    // The F key sets the focus target, so the keyboard cursor of the old HUD leaves it.
+    if loaded_bindings.get(kuluu_render::Action::SelectActiveWindow)
+        == Some(kuluu_render::KeyBind::new(KeyCode::KeyF))
+    {
+        loaded_bindings.remove(kuluu_render::Action::SelectActiveWindow);
+    }
     let store = match crate::keybinds_store::KeybindsStore::default_path() {
         Ok(p) => crate::keybinds_store::KeybindsStore::new(p),
 
@@ -882,6 +889,7 @@ pub fn run(args: NativeRunArgs) -> Result<()> {
     app.add_systems(Update, crate::audio_store::persist_audio_on_change);
     crate::window_store::register(&mut app);
     action_bar::register(&mut app);
+    party_actions::register(&mut app);
     app.add_systems(Update, crate::marker_store::sync_markers);
 
     app.add_systems(

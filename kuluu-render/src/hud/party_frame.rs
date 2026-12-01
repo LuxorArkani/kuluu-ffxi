@@ -379,6 +379,10 @@ fn max_from_pct(m: &kuluu_snapshot::PartyMember) -> u32 {
 /// (Party A only, owned by update_party_dist_text_system). The rows host
 /// (re)builds member entries each dirty frame.
 pub fn spawn_party_frames(mut commands: Commands) {
+    // With the grouped menu on, the party window shows the party.
+    if crate::hud::menu::root_grouped() {
+        return;
+    }
     for party_no in 0u8..3 {
         let is_l1_default = party_no == 0;
         let pad_x = if is_l1_default { 10.0 } else { 3.0 };

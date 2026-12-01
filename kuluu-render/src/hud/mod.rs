@@ -41,6 +41,7 @@ pub mod quick_action;
 pub mod stair_debug;
 // (roster mockup deleted — real party/self HUD is party_frame.rs)
 pub mod party_frame;
+pub mod party_window;
 pub mod self_fishing;
 pub mod shop;
 pub mod spellbook;
@@ -378,6 +379,20 @@ impl Plugin for HudPlugin {
                 chat_panel::apply_chat_window_settings.after(chat_panel::update_chat_panel),
             ),
         );
+        app.init_resource::<party_window::FocusTarget>();
+        app.init_resource::<party_window::ContextMenu>();
+        app.add_message::<party_window::ContextActionChosen>();
+        app.add_systems(
+            Update,
+            (
+                party_window::focus_key_system,
+                party_window::party_window_pointer_system.after(window::hud_window_press_system),
+                party_window::context_menu_system.after(party_window::party_window_pointer_system),
+                party_window::invite_prompt_system,
+                party_window::update_party_window.after(party_window::party_window_pointer_system),
+                party_window::update_focus_window.after(party_window::focus_key_system),
+            ),
+        );
         app.init_resource::<spellbook::Spellbook>();
         app.add_message::<spellbook::SpellbookToggle>();
         app.add_systems(
@@ -707,6 +722,7 @@ pub fn add_hud_spawners<L: bevy::ecs::schedule::ScheduleLabel + Clone>(app: &mut
             bazaar_view::spawn_bazaar_view,
             status_panel::spawn_status_panel,
             action_bar::spawn_action_bar,
+            party_window::spawn_party_hud,
             spellbook::spawn_spellbook,
             chat_panel::spawn_chat_window,
             equipment_screen::spawn_equipment_screen,

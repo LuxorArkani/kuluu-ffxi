@@ -432,6 +432,7 @@ pub fn click_to_target_system(
             Or<(
                 With<crate::hud::window::HudWindow>,
                 With<crate::hud::action_bar::ActionBarFrame>,
+                With<crate::hud::party_window::ContextMenuNode>,
             )>,
         >,
     ),

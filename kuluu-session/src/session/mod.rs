@@ -1784,6 +1784,38 @@ fn handle_sub_packet(
                 });
             }
         }
+        s2c::GROUP_EFFECTS => {
+            if let Ok(effects) = decode::GroupEffects::decode(sub.data)
+                .inspect_err(|e| warn_decode_err(sub.opcode, e))
+            {
+                let _ = event_tx.send(AgentEvent::PartyEffectsUpdated {
+                    members: effects
+                        .members
+                        .into_iter()
+                        .map(|member| crate::state::PartyEffects {
+                            id: member.unique_no,
+                            icons: member.icons,
+                        })
+                        .collect(),
+                });
+            }
+        }
+        s2c::GROUP_SOLICIT_REQ => {
+            if let Ok(invite) = decode::GroupSolicitReq::decode(sub.data)
+                .inspect_err(|e| warn_decode_err(sub.opcode, e))
+            {
+                let _ = event_tx.send(AgentEvent::PartyInviteChanged {
+                    invite: Some(crate::state::PartyInvite {
+                        from_id: invite.unique_no,
+                        alliance: invite.kind == decode::GroupSolicitReq::KIND_ALLIANCE,
+                        from_name: invite.name,
+                    }),
+                });
+            }
+        }
+        s2c::GROUP_SOLICIT_NO => {
+            let _ = event_tx.send(AgentEvent::PartyInviteChanged { invite: None });
+        }
         s2c::CLISTATUS2 => {
             if let Ok(table) =
                 decode::CliStatus2::decode(sub.data).inspect_err(|e| warn_decode_err(sub.opcode, e))
@@ -3713,6 +3745,22 @@ async fn keepalive_loop(
                             let _ = event_tx.send(AgentEvent::Error {
                                 message: format!("sell confirm send: {e}"),
                             });
+                        }
+                    }
+                    Some(AgentCommand::Party { op }) => {
+                        let payload = build_subpacket_party(sub_seq, &op);
+                        sub_seq = sub_seq.wrapping_add(1);
+                        if let Err(e) = map
+                            .send_encrypted(&payload, datagram_header_id(sub_seq), server_last_seq)
+                            .await
+                        {
+                            tracing::warn!(error = %e, "party action send failed");
+                            let _ = event_tx.send(AgentEvent::Error {
+                                message: format!("party action send: {e}"),
+                            });
+                        }
+                        if matches!(op, crate::state::PartyOp::AnswerInvite { .. }) {
+                            let _ = event_tx.send(AgentEvent::PartyInviteChanged { invite: None });
                         }
                     }
                     Some(AgentCommand::CancelBuff { icon }) => {
