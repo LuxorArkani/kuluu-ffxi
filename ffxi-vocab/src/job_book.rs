@@ -26,7 +26,12 @@ pub struct AbilityEntry {
     pub id: u16,
     pub level: u8,
     pub recast_secs: u16,
+    /// A support job does not get the ability.
+    pub main_only: bool,
 }
+
+/// The highest level a support job can have: half of the highest main job level.
+pub const MAX_SUPPORT_JOB_LEVEL: u8 = MAX_JOB_LEVEL / 2;
 
 fn job_slot(job: u8) -> Option<usize> {
     (job as usize).checked_sub(1)
@@ -61,11 +66,12 @@ pub fn abilities_for_job(job: u8) -> Vec<AbilityEntry> {
     }
     let mut abilities: Vec<AbilityEntry> = ABILITY_BOOK
         .iter()
-        .filter(|&&(_, of_job, level, _)| of_job == job && level <= MAX_JOB_LEVEL)
-        .map(|&(id, _, level, recast_secs)| AbilityEntry {
+        .filter(|&&(_, of_job, level, _, _)| of_job == job && level <= MAX_JOB_LEVEL)
+        .map(|&(id, _, level, recast_secs, main_only)| AbilityEntry {
             id,
             level: level.max(1),
             recast_secs,
+            main_only,
         })
         .collect();
     abilities.sort_by_key(|ability| (ability.level, ability.id));
@@ -81,7 +87,7 @@ pub fn spell(id: u16) -> Option<(u16, u8)> {
 
 pub fn ability_recast_secs(id: u16) -> Option<u16> {
     ABILITY_BOOK
-        .binary_search_by_key(&id, |&(k, _, _, _)| k)
+        .binary_search_by_key(&id, |&(k, _, _, _, _)| k)
         .ok()
         .map(|i| ABILITY_BOOK[i].3)
 }
@@ -121,5 +127,7 @@ mod tests {
         assert_eq!((provoke.level, provoke.recast_secs), (5, 30));
         let first = abilities.first().unwrap();
         assert_eq!((first.id, first.level), (MIGHTY_STRIKES, 1));
+        assert!(first.main_only);
+        assert!(!provoke.main_only);
     }
 }

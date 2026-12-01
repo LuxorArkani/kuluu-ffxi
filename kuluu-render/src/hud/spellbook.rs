@@ -56,11 +56,17 @@ pub enum BookState {
     LevelTooLow,
     /// The job has the level, and the character did not learn the spell.
     NotLearned,
+    /// The entry is of the support job, and only a main job can use it.
+    MainJobOnly,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BookRow {
     pub action: SlotAction,
+    /// The job that gives the entry. A weapon skill has none.
+    pub job: Option<u8>,
+    /// The job that gives the entry is the support job.
+    pub support: bool,
     /// The job level that gives the entry. A weapon skill has none: its weapon skill level
     /// gives it.
     pub level: Option<u8>,
@@ -85,66 +91,107 @@ fn recast_text(seconds: u16) -> String {
     }
 }
 
-/// The main job and the support job of the character, each with its level.
-fn character_jobs(snap: &kuluu_snapshot::SceneSnapshot) -> Vec<(u8, u8)> {
+/// A job of the character: the main job, or the support job.
+#[derive(Debug, Clone, Copy)]
+struct CharacterJob {
+    job: u8,
+    level: u8,
+    support: bool,
+}
+
+fn character_jobs(snap: &kuluu_snapshot::SceneSnapshot) -> Vec<CharacterJob> {
     let Some(me) = crate::snapshot::resolve_self(&snap.party, snap.self_char_id) else {
         return Vec::new();
     };
-    [(me.main_job, me.main_job_lv), (me.sub_job, me.sub_job_lv)]
-        .into_iter()
-        .filter(|(job, _)| *job != 0)
-        .collect()
+    [
+        CharacterJob {
+            job: me.main_job,
+            level: me.main_job_lv,
+            support: false,
+        },
+        CharacterJob {
+            job: me.sub_job,
+            level: me.sub_job_lv,
+            support: true,
+        },
+    ]
+    .into_iter()
+    .filter(|of| of.job != 0)
+    .collect()
 }
 
-/// The entries of one tab, in level order. An entry that the two jobs share shows one time, for
-/// the main job.
+/// Adds a row. When the two jobs give the same entry, the row is the one the character can use
+/// now, and the main job's row when the character can use the two or none.
+fn merge_row(rows: &mut Vec<BookRow>, row: BookRow) {
+    match rows.iter_mut().find(|at| at.action == row.action) {
+        Some(at) if at.state != BookState::Ready && row.state == BookState::Ready => *at = row,
+        Some(_) => {}
+        None => rows.push(row),
+    }
+}
+
+/// The entries of one tab, in level order. The support job shows no entry above the highest
+/// level a support job can have.
 pub fn book_rows(tab: BookTab, snap: &kuluu_snapshot::SceneSnapshot) -> Vec<BookRow> {
+    use ffxi_vocab::job_book::MAX_SUPPORT_JOB_LEVEL;
     let jobs = character_jobs(snap);
     let mut rows: Vec<BookRow> = Vec::new();
     match tab {
         BookTab::Magic => {
-            for &(job, job_level) in &jobs {
-                for spell in ffxi_vocab::job_book::spells_for_job(job) {
-                    let action = SlotAction::Spell(spell.id);
-                    if rows.iter().any(|row| row.action == action) {
+            for of in &jobs {
+                for spell in ffxi_vocab::job_book::spells_for_job(of.job) {
+                    if of.support && spell.level > MAX_SUPPORT_JOB_LEVEL {
                         continue;
                     }
-                    let state = if spell.level > job_level {
+                    let action = SlotAction::Spell(spell.id);
+                    let state = if spell.level > of.level {
                         BookState::LevelTooLow
                     } else if snap.spells_known.contains(&spell.id) {
                         BookState::Ready
                     } else {
                         BookState::NotLearned
                     };
-                    rows.push(BookRow {
-                        name: action.label(),
-                        action,
-                        level: Some(spell.level),
-                        cost: format!("{} MP", spell.mp_cost),
-                        state,
-                    });
+                    merge_row(
+                        &mut rows,
+                        BookRow {
+                            name: action.label(),
+                            action,
+                            job: Some(of.job),
+                            support: of.support,
+                            level: Some(spell.level),
+                            cost: format!("{} MP", spell.mp_cost),
+                            state,
+                        },
+                    );
                 }
             }
         }
         BookTab::Abilities => {
-            for &(job, _) in &jobs {
-                for ability in ffxi_vocab::job_book::abilities_for_job(job) {
-                    let action = SlotAction::Ability(ability.id);
-                    if rows.iter().any(|row| row.action == action) {
+            for of in &jobs {
+                for ability in ffxi_vocab::job_book::abilities_for_job(of.job) {
+                    if of.support && ability.level > MAX_SUPPORT_JOB_LEVEL {
                         continue;
                     }
-                    let state = if snap.job_abilities_known.contains(&ability.id) {
+                    let action = SlotAction::Ability(ability.id);
+                    let state = if of.support && ability.main_only {
+                        BookState::MainJobOnly
+                    } else if snap.job_abilities_known.contains(&ability.id) {
                         BookState::Ready
                     } else {
                         BookState::LevelTooLow
                     };
-                    rows.push(BookRow {
-                        name: action.label(),
-                        action,
-                        level: Some(ability.level),
-                        cost: recast_text(ability.recast_secs),
-                        state,
-                    });
+                    merge_row(
+                        &mut rows,
+                        BookRow {
+                            name: action.label(),
+                            action,
+                            job: Some(of.job),
+                            support: of.support,
+                            level: Some(ability.level),
+                            cost: recast_text(ability.recast_secs),
+                            state,
+                        },
+                    );
                 }
             }
         }
@@ -154,6 +201,8 @@ pub fn book_rows(tab: BookTab, snap: &kuluu_snapshot::SceneSnapshot) -> Vec<Book
                 rows.push(BookRow {
                     name: action.label(),
                     action,
+                    job: None,
+                    support: false,
                     level: None,
                     cost: String::new(),
                     state: BookState::Ready,
@@ -164,7 +213,6 @@ pub fn book_rows(tab: BookTab, snap: &kuluu_snapshot::SceneSnapshot) -> Vec<Book
     rows.sort_by(|a, b| (a.level, &a.name).cmp(&(b.level, &b.name)));
     rows
 }
-
 fn target_text(flags: Option<TargetFlags>) -> &'static str {
     let Some(flags) = flags else {
         return "-";
@@ -190,6 +238,7 @@ fn state_text(state: BookState) -> &'static str {
         BookState::Ready => "Ready to use",
         BookState::LevelTooLow => "Level too low",
         BookState::NotLearned => "Not learned",
+        BookState::MainJobOnly => "Main job only",
     }
 }
 
@@ -200,6 +249,17 @@ fn seconds_text(millis: u32) -> String {
 /// The facts of an entry, as name and value pairs.
 pub fn book_details(row: &BookRow) -> Vec<(&'static str, String)> {
     let mut facts: Vec<(&'static str, String)> = Vec::new();
+    if let Some(name) = row
+        .job
+        .and_then(|job| ffxi_vocab::job_names::lookup(u16::from(job)))
+    {
+        let role = if row.support {
+            "support job"
+        } else {
+            "main job"
+        };
+        facts.push(("Job", format!("{name} ({role})")));
+    }
     if let Some(level) = row.level {
         facts.push(("Level", level.to_string()));
     }
@@ -272,7 +332,8 @@ const BOOK_GAP_PX: f32 = 12.0;
 const BOOK_ROW_FONT_PX: f32 = 13.0;
 const BOOK_ROW_PAD_X_PX: f32 = 6.0;
 const BOOK_ROW_PAD_Y_PX: f32 = 3.0;
-const BOOK_LEVEL_WIDTH_PX: f32 = 30.0;
+const BOOK_JOB_WIDTH_PX: f32 = 38.0;
+const BOOK_LEVEL_WIDTH_PX: f32 = 28.0;
 const BOOK_COST_WIDTH_PX: f32 = 62.0;
 const BOOK_TAB_FONT_PX: f32 = 12.0;
 const BOOK_TAB_GAP_PX: f32 = 4.0;
@@ -447,7 +508,7 @@ pub fn spawn_spellbook(mut commands: Commands) {
 fn row_colour(state: BookState) -> Color {
     match state {
         BookState::Ready => palette::TEXT,
-        BookState::LevelTooLow => palette::FAINT,
+        BookState::LevelTooLow | BookState::MainJobOnly => palette::FAINT,
         BookState::NotLearned => palette::MUTED,
     }
 }
@@ -498,6 +559,21 @@ fn spawn_rows(list: &mut ChildSpawnerCommands, rows: &[BookRow]) {
             let level = row
                 .level
                 .map_or_else(|| BOOK_NO_LEVEL.to_string(), |level| level.to_string());
+            let job = row
+                .job
+                .and_then(|job| ffxi_vocab::job_names::abbrev(u16::from(job)))
+                .unwrap_or_default();
+            let job_colour = if row.support {
+                palette::FAINT
+            } else {
+                palette::MUTED
+            };
+            line.spawn(cell(
+                job.to_string(),
+                Typeface::Body,
+                job_colour,
+                Val::Px(BOOK_JOB_WIDTH_PX),
+            ));
             line.spawn(cell(
                 level,
                 Typeface::BodyStrong,
@@ -795,10 +871,51 @@ mod tests {
     }
 
     #[test]
-    fn the_support_job_adds_its_entries() {
+    fn the_support_job_adds_its_entries_with_its_name() {
         let snap = snapshot((WARRIOR, 10), (WHITE_MAGE, 5));
         let rows = book_rows(BookTab::Magic, &snap);
-        assert!(rows.iter().any(|row| row.action == SlotAction::Spell(CURE)));
+        let cure = rows
+            .iter()
+            .find(|row| row.action == SlotAction::Spell(CURE))
+            .unwrap();
+        assert_eq!((cure.job, cure.support), (Some(WHITE_MAGE), true));
+        assert!(book_details(cure).contains(&("Job", "White Mage (support job)".to_string())));
+    }
+
+    #[test]
+    fn the_support_job_shows_no_entry_above_its_highest_level() {
+        let snap = snapshot((WHITE_MAGE, 99), (WARRIOR, 49));
+        let rows = book_rows(BookTab::Abilities, &snap);
+        let highest = rows
+            .iter()
+            .filter(|row| row.support)
+            .filter_map(|row| row.level)
+            .max()
+            .unwrap();
+        assert!(highest <= ffxi_vocab::job_book::MAX_SUPPORT_JOB_LEVEL);
+    }
+
+    #[test]
+    fn a_two_hour_ability_of_the_support_job_is_main_job_only() {
+        let snap = snapshot((WHITE_MAGE, 10), (WARRIOR, 5));
+        let rows = book_rows(BookTab::Abilities, &snap);
+        let strikes = rows
+            .iter()
+            .find(|row| row.action == SlotAction::Ability(MIGHTY_STRIKES))
+            .unwrap();
+        assert_eq!(strikes.state, BookState::MainJobOnly);
+    }
+
+    #[test]
+    fn an_entry_of_the_two_jobs_shows_for_the_job_that_can_use_it() {
+        let mut snap = snapshot((WARRIOR, 10), (WHITE_MAGE, 5));
+        snap.spells_known = vec![CURE];
+        let rows = book_rows(BookTab::Magic, &snap);
+        let cures = rows
+            .iter()
+            .filter(|row| row.action == SlotAction::Spell(CURE))
+            .count();
+        assert_eq!(cures, 1);
     }
 
     #[test]
