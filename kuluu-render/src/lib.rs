@@ -43,6 +43,8 @@ pub mod gpu_assets;
 pub mod graphics;
 pub use graphics::settings as graphics_settings;
 pub mod elevators;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod footsteps;
 pub mod hud;
 pub mod hud_hide;
 pub mod input_mode;

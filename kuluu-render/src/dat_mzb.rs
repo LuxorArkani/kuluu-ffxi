@@ -626,6 +626,22 @@ impl MzbCollisionGeometry {
         hits
     }
 
+    /// The terrain nibble of the floor that `terrain_nearest` selects, as the footstep tables
+    /// name it.
+    pub fn terrain_nibble_nearest(&self, xz: Vec2, ref_y: f32) -> Option<u8> {
+        let mut best: Option<(f32, u8, usize)> = None;
+        self.for_each_hit_in_column(xz, |slot, tri_id, hit_y, normal| {
+            if normal.y < FLOOR_NORMAL_MIN {
+                return;
+            }
+            if best.is_none_or(|(prev, _, _)| (hit_y - ref_y).abs() < (prev - ref_y).abs()) {
+                best = Some((hit_y, slot, tri_id));
+            }
+        });
+        let (_, slot, tri_id) = best?;
+        self.block(slot).tri_terrain.get(tri_id).copied()
+    }
+
     /// Terrain of the up-facing floor in this column nearest `ref_y` — the same
     /// surface [`Self::ground_nearest`] would place an entity on, so "what am I
     /// standing on / looking at" and "where would I stand" cannot disagree.

@@ -61,6 +61,8 @@ pub struct ZoneSfx {
     weather_key: Option<(Option<u32>, WeatherTypeId)>,
     zone_entities: Vec<Entity>,
     weather_entities: Vec<Entity>,
+    /// The footstep sound tables of the zone. Empty for a zone that ships none.
+    pub footsteps: ffxi_dat::footstep::FootstepTables,
 }
 
 impl ZoneSfx {
@@ -264,6 +266,7 @@ fn sync_zone_sfx(
             commands.entity(e).try_despawn();
         }
         store.zone_key = Some(file_id);
+        store.footsteps = ffxi_dat::footstep::FootstepTables::default();
     }
     if weather_stale {
         for e in store.weather_entities.drain(..) {
@@ -285,6 +288,7 @@ fn sync_zone_sfx(
     flat_sep_index(&tree, &mut flat);
 
     if zone_stale {
+        store.footsteps = ffxi_dat::footstep::FootstepTables::from_tree(&tree);
         let mut defs = Vec::new();
         collect_placed_sounds(&tree, &flat, true, &mut defs);
         spawn_emitters(&defs, &mut commands, &mut store.zone_entities);
@@ -419,6 +423,12 @@ pub struct ZoneSfxPlugin;
 
 impl Plugin for ZoneSfxPlugin {
     fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            crate::footsteps::self_footstep_system
+                .run_if(crate::camera::in_game)
+                .before(crate::audio::play_sfx_system),
+        );
         app.init_resource::<ZoneSfx>().add_systems(
             Update,
             (sync_zone_sfx, spawn_actor_auto_run_sounds, update_zone_sfx)
