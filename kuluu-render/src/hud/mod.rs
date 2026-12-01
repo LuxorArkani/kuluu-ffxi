@@ -480,6 +480,9 @@ impl Plugin for HudPlugin {
                 .chain(),
         );
         app.init_resource::<spellbook::Spellbook>();
+        app.init_resource::<spellbook::ActionHelp>();
+        #[cfg(not(target_arch = "wasm32"))]
+        app.add_systems(Update, spellbook::load_action_help_system);
         app.add_message::<spellbook::SpellbookToggle>();
         app.add_systems(
             bevy::app::PreUpdate,

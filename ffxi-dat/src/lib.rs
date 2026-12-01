@@ -8,6 +8,7 @@ pub mod chunk;
 pub mod cib;
 pub mod client_profile;
 pub mod d3m;
+pub mod d_msg;
 pub mod datid;
 pub mod dmsg;
 pub mod event_dat;

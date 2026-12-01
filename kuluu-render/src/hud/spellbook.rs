@@ -317,6 +317,59 @@ pub struct BookDetailName;
 #[derive(Component)]
 pub struct BookDetailFacts;
 
+/// The text that says what the selected spell or ability does.
+#[derive(Component)]
+pub struct BookDetailHelp;
+
+const BOOK_HELP_BOTTOM_PX: f32 = 8.0;
+/// The ability help table has the weapon skills first. A job ability is at this index plus its
+/// id: Mighty Strikes (16) is record 528 and Provoke (35) is record 547 on `retail-2026-09`.
+const JOB_ABILITY_HELP_BASE: u16 = 512;
+
+/// The help texts of the game data, for the details of the spellbook.
+#[derive(Resource, Default)]
+pub struct ActionHelp {
+    spells: ffxi_dat::d_msg::HelpTexts,
+    abilities: ffxi_dat::d_msg::HelpTexts,
+    loaded: bool,
+}
+
+impl ActionHelp {
+    /// What the action does, in the words of the game. `None` for an action with no help text.
+    pub fn lookup(&self, action: &SlotAction) -> Option<&str> {
+        match action {
+            SlotAction::Spell(id) => self.spells.lookup(*id),
+            SlotAction::Ability(id) => self
+                .abilities
+                .lookup(id.checked_add(JOB_ABILITY_HELP_BASE)?),
+            SlotAction::WeaponSkill(id) => self.abilities.lookup(*id),
+            SlotAction::Item(_) | SlotAction::Command(_) => None,
+        }
+    }
+}
+
+/// Reads the two help tables one time, when the DAT root is known.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn load_action_help_system(
+    dat_root: Res<crate::dat_root::SharedDatRoot>,
+    mut help: ResMut<ActionHelp>,
+) {
+    if help.loaded {
+        return;
+    }
+    let Some(root) = dat_root.get() else {
+        return;
+    };
+    help.loaded = true;
+    help.spells = ffxi_dat::d_msg::HelpTexts::open(root, ffxi_dat::d_msg::SPELL_HELP_FILE_ID);
+    help.abilities = ffxi_dat::d_msg::HelpTexts::open(root, ffxi_dat::d_msg::ABILITY_HELP_FILE_ID);
+    info!(
+        "spellbook: {} spell help text(s), {} ability help text(s)",
+        help.spells.len(),
+        help.abilities.len()
+    );
+}
+
 #[derive(Component)]
 pub struct BookAddButton;
 
@@ -449,6 +502,18 @@ pub fn spawn_spellbook(mut commands: Commands) {
                                 TextColor(palette::TITLE_TEXT),
                                 Node {
                                     margin: UiRect::bottom(Val::Px(BOOK_NAME_BOTTOM_PX)),
+                                    ..default()
+                                },
+                            ));
+                            detail.spawn((
+                                BookDetailHelp,
+                                Text::new(""),
+                                Typeface::Body,
+                                style::text_font(BOOK_ROW_FONT_PX),
+                                TextColor(palette::TEXT),
+                                Node {
+                                    margin: UiRect::bottom(Val::Px(BOOK_HELP_BOTTOM_PX)),
+                                    display: Display::None,
                                     ..default()
                                 },
                             ));
@@ -713,7 +778,18 @@ pub fn update_spellbook(
     mut list_q: Query<(Entity, &mut ScrollPosition), With<BookList>>,
     mut fact_lines: Query<(&BookFactLine, &mut Node), Without<SpellbookWindow>>,
     mut fact_texts: Query<(&BookFactText, &mut Text), Without<BookDetailName>>,
-    mut name_q: Query<&mut Text, With<BookDetailName>>,
+    mut name_q: Query<&mut Text, (With<BookDetailName>, Without<BookDetailHelp>)>,
+    help: Res<ActionHelp>,
+    mut help_q: Query<
+        (&mut Text, &mut Node),
+        (
+            With<BookDetailHelp>,
+            Without<BookDetailName>,
+            Without<BookFactText>,
+            Without<BookFactLine>,
+            Without<SpellbookWindow>,
+        ),
+    >,
     mut tabs: Query<(&BookTabLabel, &mut TextColor)>,
     mut rows_q: Query<(&BookRowNode, &Hovered, &mut BackgroundColor)>,
     mut shown: Local<Option<(BookTab, Vec<BookRow>)>>,
@@ -770,6 +846,23 @@ pub fn update_spellbook(
             **text = selected
                 .as_ref()
                 .map_or_else(|| BOOK_NO_SELECTION.to_string(), |row| row.name.clone());
+        }
+        if let Ok((mut text, mut node)) = help_q.single_mut() {
+            let want = selected
+                .as_ref()
+                .and_then(|row| help.lookup(&row.action))
+                .unwrap_or("");
+            if **text != want {
+                **text = want.to_string();
+            }
+            let display = if want.is_empty() {
+                Display::None
+            } else {
+                Display::Flex
+            };
+            if node.display != display {
+                node.display = display;
+            }
         }
         let facts = selected.as_ref().map(book_details).unwrap_or_default();
         for (line, mut node) in &mut fact_lines {
