@@ -50,6 +50,8 @@ const HP_HIGH: Color = Color::srgb(0.30, 0.72, 0.36);
 const HP_MID: Color = Color::srgb(0.85, 0.72, 0.25);
 const HP_LOW: Color = Color::srgb(0.82, 0.28, 0.25);
 const FLAG_SEPARATOR: &str = ", ";
+/// The card of the grouped HUD is over each window and over the context menu.
+const GROUPED_Z: i32 = 200_000;
 
 pub fn spawn_entity_hover_card(mut commands: Commands) {
     if root_grouped() {
@@ -119,6 +121,7 @@ fn spawn_grouped_card(commands: &mut Commands) {
             BackgroundColor(palette::PANEL_BG.with_alpha(GROUPED_OPACITY)),
             BorderColor::all(palette::EDGE),
             ZIndex(i32::MAX - 1),
+            GlobalZIndex(GROUPED_Z),
         ))
         .with_children(|card| {
             card.spawn((

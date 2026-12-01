@@ -3,7 +3,10 @@
 //! focus change. Tier: client-only.
 
 use bevy::prelude::*;
-use kuluu_render::hud::party_window::{ContextAction, ContextActionChosen, FocusTarget};
+use kuluu_render::hud::party_window::{
+    ContextAction, ContextActionChosen, ContextMenu, FocusTarget, OwnWindow,
+};
+use kuluu_render::input_mode::{InputMode, MenuKind, MenuStack};
 use kuluu_render::{SceneState, Target};
 use kuluu_session::state::{AgentCommand, PartyOp};
 
@@ -20,6 +23,9 @@ fn party_action_system(
     mut target: ResMut<Target>,
     mut focus: ResMut<FocusTarget>,
     mut queue: ResMut<QueuedCommandLines>,
+    mut mode: ResMut<InputMode>,
+    mut character: ResMut<kuluu_render::hud::character_window::CharacterWindowOpen>,
+    mut book: ResMut<kuluu_render::hud::spellbook::Spellbook>,
 ) {
     for ContextActionChosen(action) in chosen.read() {
         let op = match action {
@@ -33,6 +39,26 @@ fn party_action_system(
             }
             ContextAction::ClearFocus => {
                 focus.id = None;
+                continue;
+            }
+            ContextAction::OpenWindow(window) => {
+                let menu = match window {
+                    OwnWindow::Character => {
+                        character.0 = true;
+                        None
+                    }
+                    OwnWindow::Spellbook => {
+                        book.open = true;
+                        None
+                    }
+                    OwnWindow::Equipment => Some(MenuKind::Equipment),
+                    OwnWindow::Items => Some(MenuKind::Items),
+                };
+                if let (Some(kind), InputMode::World) = (menu, &*mode) {
+                    let mut stack = MenuStack::root();
+                    stack.push(kind);
+                    *mode = InputMode::Menu(stack);
+                }
                 continue;
             }
             ContextAction::Check(id) => {
@@ -83,7 +109,42 @@ fn drop_lost_focus_system(scene: Res<SceneState>, mut focus: ResMut<FocusTarget>
     }
 }
 
+/// The grouped HUD has no quick menu for the character of the player and no Check input mode.
+/// The confirm key on the character opens the context menu. The Check window stays open while
+/// the player moves.
+fn grouped_modes_system(
+    mut mode: ResMut<InputMode>,
+    scene: Res<SceneState>,
+    target: Res<Target>,
+    focus: Res<FocusTarget>,
+    pointer: Res<kuluu_render::MousePointer>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    mut menu: ResMut<ContextMenu>,
+) {
+    if !kuluu_render::hud::menu::root_grouped() {
+        return;
+    }
+    match &*mode {
+        InputMode::Check => *mode = InputMode::World,
+        InputMode::TargetAction(_) => {
+            let Some(id) = target
+                .id
+                .filter(|id| scene.snapshot.self_char_id == Some(*id))
+            else {
+                return;
+            };
+            let centre = windows.single().map(|window| window.size() / 2.0).ok();
+            if let Some(at) = pointer.cursor_pos.or(centre) {
+                menu.open_for(&scene.snapshot, focus.id, id, at);
+            }
+            *mode = InputMode::World;
+        }
+        _ => {}
+    }
+}
+
 pub fn register(app: &mut App) {
+    app.add_systems(Update, (grouped_modes_system, check_wares_system));
     app.add_systems(
         Update,
         (
@@ -93,4 +154,40 @@ pub fn register(app: &mut App) {
             drop_lost_focus_system,
         ),
     );
+}
+
+/// View Wares on the Check window opens the bazaar of the checked player.
+fn check_wares_system(
+    mut requests: MessageReader<kuluu_render::hud::check_view::CheckWaresRequested>,
+    cmd_tx: Option<Res<CommandTx>>,
+    scene: Res<SceneState>,
+    mut screen: ResMut<kuluu_render::hud::bazaar_view::BazaarScreenState>,
+    mut mode: ResMut<InputMode>,
+) {
+    let Some(request) = requests.read().last().copied() else {
+        return;
+    };
+    let (Some(cmd_tx), InputMode::World) = (cmd_tx, &*mode) else {
+        return;
+    };
+    let Some(target_index) = scene
+        .snapshot
+        .entities
+        .iter()
+        .find(|entity| entity.id == request.target_id)
+        .map(|entity| entity.act_index)
+    else {
+        return;
+    };
+    if cmd_tx
+        .0
+        .try_send(AgentCommand::OpenBazaar {
+            target_id: request.target_id,
+            target_index,
+        })
+        .is_ok()
+    {
+        screen.reset();
+        *mode = InputMode::Bazaar;
+    }
 }

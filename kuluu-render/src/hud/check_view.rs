@@ -74,6 +74,10 @@ const CARD_PX: f32 = 300.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CheckRole {
+    /// The name of the target, in the title bar of the grouped HUD window.
+    Title,
+    Jobs,
+    Facts,
     Linkshell,
     Message,
     CellLabel(EquipmentIndex),
@@ -103,8 +107,64 @@ pub(crate) struct CheckWaresButton;
 #[derive(Component)]
 pub struct CheckView;
 
+/// The player selected View Wares with the pointer. The client crate opens the bazaar.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CheckWaresRequested {
+    pub target_id: u32,
+}
+
+const WINDOW_NAME: &str = "check";
+const WINDOW_OFFSET: Vec2 = Vec2::new(-260.0, 0.0);
+const WINDOW_ROW_GAP_PX: f32 = 6.0;
+
+/// A box of the window. The grouped HUD window has its own frame, so its boxes have no frame.
+fn check_box(grouped: bool) -> (Node, BackgroundColor, BorderColor) {
+    let (mut node, bg, border) = framed_box();
+    if !grouped {
+        return (node, bg, border);
+    }
+    node.border = UiRect::ZERO;
+    node.padding = UiRect::ZERO;
+    (
+        node,
+        BackgroundColor(Color::NONE),
+        BorderColor::all(Color::NONE),
+    )
+}
+
 pub(crate) fn spawn_check_view(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let placeholder = transparent_placeholder(&mut images);
+
+    if crate::hud::menu::root_grouped() {
+        use crate::hud::window;
+        let (mut container, pick) = window::top_anchored_container();
+        container.display = Display::Flex;
+        commands
+            .spawn((crate::components::InGameEntity, container, pick))
+            .with_children(|screen| {
+                let (mut frame, bg, border) = window::window_frame();
+                frame.left = Val::Px(WINDOW_OFFSET.x);
+                frame.top = Val::Px(WINDOW_OFFSET.y);
+                frame.row_gap = Val::Px(WINDOW_ROW_GAP_PX);
+                frame.display = Display::None;
+                screen
+                    .spawn((
+                        CheckView,
+                        window::HudWindow::at(WINDOW_OFFSET),
+                        window::HudWindowName(WINDOW_NAME),
+                        frame,
+                        bg,
+                        border,
+                    ))
+                    .with_children(|root| {
+                        window::spawn_title_bar(root, (CheckText(CheckRole::Title), Text::new("")));
+                        spawn_text(root, CheckRole::Jobs, 13.0, window::palette::TEXT);
+                        spawn_text(root, CheckRole::Facts, 12.0, window::palette::MUTED);
+                        spawn_check_body(root, &placeholder, true);
+                    });
+            });
+        return;
+    }
 
     commands
         .spawn((
@@ -121,9 +181,14 @@ pub(crate) fn spawn_check_view(mut commands: Commands, mut images: ResMut<Assets
                 ..default()
             },
         ))
-        .with_children(|root| {
+        .with_children(|root| spawn_check_body(root, &placeholder, false));
+}
+
+fn spawn_check_body(root: &mut ChildSpawnerCommands, placeholder: &Handle<Image>, grouped: bool) {
+    {
+        {
             // The window itself: the 4x4 slot grid over the View Wares entry.
-            let (mut n, bg, bd) = framed_box();
+            let (mut n, bg, bd) = check_box(grouped);
             n.width = Val::Px(GRID_COL_PX);
             root.spawn((n, bg, bd)).with_children(|p| {
                 p.spawn(Node {
@@ -177,7 +242,7 @@ pub(crate) fn spawn_check_view(mut commands: Commands, mut images: ResMut<Assets
             // Under the window: the focused slot's item card. The target's
             // linkshell and bazaar message ride here too — 0x0C9/0x0CA carry
             // them and retail's window has no pane of its own for either.
-            let (mut n, bg, bd) = framed_box();
+            let (mut n, bg, bd) = check_box(grouped);
             n.width = Val::Px(CARD_PX);
             root.spawn((n, bg, bd)).with_children(|p| {
                 spawn_text(p, CheckRole::Linkshell, 13.0, theme::TEXT);
@@ -211,7 +276,8 @@ pub(crate) fn spawn_check_view(mut commands: Commands, mut images: ResMut<Assets
                     spawn_text(p, CheckRole::DetailRow(i), 12.0, theme::TEXT);
                 }
             });
-        });
+        }
+    }
 }
 
 fn spawn_text(p: &mut ChildSpawnerCommands, role: CheckRole, size: f32, color: Color) {
@@ -234,6 +300,9 @@ struct CheckModel<'a> {
     /// The target's linkshell pearl colour, for tinting their linkshell name.
     linkshell_color: Option<Color>,
     wares_enabled: bool,
+    name: String,
+    /// The facts of the target that the hover card shows also.
+    facts: Vec<String>,
 }
 
 /// The checked PC's name as the scene knows it; the 0x0C9/0x0CA answers carry
@@ -276,6 +345,10 @@ fn model<'a>(snap: &'a kuluu_snapshot::SceneSnapshot, target_id: u32) -> CheckMo
         message,
         linkshell_color,
         wares_enabled: wares_enabled(snap, target_id),
+        facts: entity
+            .map(|e| crate::hud::entity_hover_card::detail_lines(snap, e))
+            .unwrap_or_default(),
+        name,
     }
 }
 
@@ -415,6 +488,17 @@ fn role_value(
     detail_rows: &[String],
 ) -> (String, Color, bool) {
     match role {
+        CheckRole::Title => (
+            m.name.clone(),
+            crate::hud::window::palette::TITLE_TEXT,
+            true,
+        ),
+        CheckRole::Jobs => (job_ribbon(m.check), crate::hud::window::palette::TEXT, true),
+        CheckRole::Facts => (
+            m.facts.join("\n"),
+            crate::hud::window::palette::MUTED,
+            !m.facts.is_empty(),
+        ),
         CheckRole::Linkshell => match m.check.map(|c| c.linkshell.as_str()).unwrap_or("") {
             "" => (String::new(), theme::TEXT, false),
             ls => (
@@ -462,6 +546,55 @@ fn role_value(
                 (false, false) => theme::FAINT,
             };
             ("View Wares".to_string(), color, true)
+        }
+    }
+}
+
+/// The pointer on the Check window of the grouped HUD. The slot under the pointer shows its
+/// item. A click on View Wares asks for the bazaar. The close button and the cancel key close the
+/// window. The window takes no input mode, so the character can move while it is open.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn check_window_pointer_system(
+    mut overs: MessageReader<bevy::picking::events::PointerOver>,
+    mut clicks: MessageReader<bevy::picking::events::PointerClick>,
+    mut closes: MessageReader<crate::hud::window::HudWindowCloseRequested>,
+    keys: Res<ButtonInput<KeyCode>>,
+    bindings: Res<crate::keybinds::Bindings>,
+    mode: Res<crate::input_mode::InputMode>,
+    state: Res<SceneState>,
+    parents: Query<&ChildOf>,
+    cells: Query<&CheckCellFrame>,
+    wares: Query<(), With<CheckWaresButton>>,
+    views: Query<(), With<CheckView>>,
+    mut check: ResMut<CheckTarget>,
+    mut requests: MessageWriter<CheckWaresRequested>,
+) {
+    let chain = |entity: Entity| std::iter::once(entity).chain(parents.iter_ancestors(entity));
+    let hovered = overs
+        .read()
+        .filter_map(|over| chain(over.entity).find_map(|e| cells.get(e).ok().map(|cell| cell.0)))
+        .last();
+    let wares_clicked = clicks.read().any(|click| {
+        click.button == bevy::picking::pointer::PointerButton::Primary
+            && chain(click.entity).any(|e| wares.contains(e))
+    });
+    let close_pressed = closes.read().any(|close| views.contains(close.window));
+    if !crate::hud::menu::root_grouped() || !check.open {
+        return;
+    }
+    let in_world = matches!(*mode, crate::input_mode::InputMode::World);
+    let cancel = in_world && bindings.just_pressed(crate::keybinds::Action::ClearTarget, &keys);
+    if close_pressed || cancel {
+        check.close();
+        return;
+    }
+    if let Some(slot) = hovered {
+        check.slot = slot as u8;
+        check.on_wares = false;
+    }
+    if let (true, Some(target_id)) = (wares_clicked, check.target_id) {
+        if wares_enabled(&state.snapshot, target_id) {
+            requests.write(CheckWaresRequested { target_id });
         }
     }
 }

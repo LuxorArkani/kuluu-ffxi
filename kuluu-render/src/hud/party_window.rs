@@ -42,6 +42,17 @@ pub enum ContextAction {
     MakeLeader(String),
     LeaveParty,
     AnswerInvite(bool),
+    /// A window of the character of the player.
+    OpenWindow(OwnWindow),
+}
+
+/// A window that the context menu of the character of the player opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnWindow {
+    Character,
+    Equipment,
+    Items,
+    Spellbook,
 }
 
 /// The player selected an entry of the context menu, or a button of the invite prompt.
@@ -242,6 +253,16 @@ pub fn context_entries(
     let in_party = party.len() > 1;
     let i_lead = me.is_some_and(|me| me.is_party_leader);
     let mut entries: Vec<(String, ContextAction)> = Vec::new();
+    if is_self {
+        for (label, window) in [
+            ("Character", OwnWindow::Character),
+            ("Equipment", OwnWindow::Equipment),
+            ("Items", OwnWindow::Items),
+            ("Spellbook", OwnWindow::Spellbook),
+        ] {
+            entries.push((label.to_string(), ContextAction::OpenWindow(window)));
+        }
+    }
     if !is_self {
         entries.push(("Target".to_string(), ContextAction::Target(id)));
     }
@@ -1606,14 +1627,24 @@ mod tests {
     #[test]
     fn the_own_row_offers_to_leave_only_in_a_party() {
         let solo = snapshot(vec![member(ME, "Me", false)]);
-        assert_eq!(labels(&context_entries(&solo, None, ME)), vec!["Set focus"]);
+        assert_eq!(
+            labels(&context_entries(&solo, None, ME)),
+            vec!["Character", "Equipment", "Items", "Spellbook", "Set focus"]
+        );
         let party = snapshot(vec![
             member(ME, "Me", false),
             member(FRIEND, "Friend", true),
         ]);
         assert_eq!(
             labels(&context_entries(&party, None, ME)),
-            vec!["Set focus", "Leave party"]
+            vec![
+                "Character",
+                "Equipment",
+                "Items",
+                "Spellbook",
+                "Set focus",
+                "Leave party"
+            ]
         );
     }
 }

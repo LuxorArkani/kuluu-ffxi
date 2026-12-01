@@ -24,6 +24,16 @@ pub enum WindowFamily {
     Items,
 }
 
+impl WindowFamily {
+    /// A menu level of this kind shows the window.
+    fn shows(self, kind: MenuKind) -> bool {
+        match self {
+            Self::Equipment => kind == MenuKind::Equipment,
+            Self::Items => matches!(kind, MenuKind::Items | MenuKind::UsableItems),
+        }
+    }
+}
+
 /// Root, then the window's own level.
 const WINDOW_BASE_DEPTH: usize = 2;
 
@@ -211,6 +221,13 @@ pub fn window_focus_pointer_system(
     for family in closed {
         if focused(&mode) != Some(family) {
             focus.take(family);
+            // A window that a quick menu opened is not under the command panel. Its close
+            // button closes the full stack.
+            let shown_by_mode = matches!(&*mode, InputMode::Menu(stack)
+                if stack.levels.iter().any(|level| family.shows(level.kind)));
+            if shown_by_mode {
+                *mode = focus.next_mode();
+            }
             continue;
         }
         let InputMode::Menu(stack) = &mut *mode else {
@@ -277,4 +294,31 @@ pub fn window_focus_step_back_system(mut mode: ResMut<InputMode>, mut focus: Res
         InputMode::Menu(stack) if stack_family(stack).is_some() => Some(stack.clone()),
         _ => None,
     };
+}
+
+/// The key that opens and closes the map, when no action has the key.
+const MAP_KEY: KeyCode = KeyCode::KeyM;
+
+/// The map key opens the map from the world, and closes the map when it is open.
+pub fn map_key_system(
+    keys: Res<ButtonInput<KeyCode>>,
+    bindings: Res<Bindings>,
+    mut mode: ResMut<InputMode>,
+) {
+    if !root_grouped() || !keys.just_pressed(MAP_KEY) {
+        return;
+    }
+    if bindings
+        .iter()
+        .any(|(_, bind)| bind == crate::keybinds::KeyBind::new(MAP_KEY))
+    {
+        return;
+    }
+    if crate::hud::map_screen::map_open(&mode) {
+        *mode = InputMode::World;
+    } else if matches!(*mode, InputMode::World) {
+        let mut stack = MenuStack::root();
+        stack.push(MenuKind::Map);
+        *mode = InputMode::Menu(stack);
+    }
 }

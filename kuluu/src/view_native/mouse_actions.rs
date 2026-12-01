@@ -35,9 +35,8 @@ pub fn default_action_system(
         return;
     };
     // A player has no default action: the menu offers what the character can do with the player.
-    let is_other_player =
-        target.kind == EntityKind::Pc && scene.snapshot.self_char_id != Some(target.id);
-    if is_other_player && kuluu_render::hud::menu::root_grouped() {
+    // A player has no default action. This includes the character of the player.
+    if target.kind == EntityKind::Pc && kuluu_render::hud::menu::root_grouped() {
         if let Some(at) = pointer.cursor_pos {
             menu.open_for(&scene.snapshot, focus.id, target.id, at);
         }

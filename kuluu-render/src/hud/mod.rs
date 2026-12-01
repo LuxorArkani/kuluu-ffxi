@@ -370,6 +370,11 @@ impl Plugin for HudPlugin {
         }
 
         app.init_resource::<check_view::CheckTarget>();
+        app.add_message::<check_view::CheckWaresRequested>();
+        app.add_systems(
+            Update,
+            check_view::check_window_pointer_system.after(window::hud_window_press_system),
+        );
         app.init_resource::<bazaar_view::BazaarScreenState>();
         app.init_resource::<status_panel::StatusProfileOpen>();
         app.init_resource::<party_frame::PartyFrameSettings>();
@@ -408,7 +413,11 @@ impl Plugin for HudPlugin {
         app.init_resource::<window_focus::WindowFocus>();
         app.add_systems(
             bevy::app::PreUpdate,
-            window_focus::window_focus_key_system.after(bevy::input::InputSystems),
+            (
+                window_focus::window_focus_key_system,
+                window_focus::map_key_system,
+            )
+                .after(bevy::input::InputSystems),
         );
         app.add_systems(
             Update,
