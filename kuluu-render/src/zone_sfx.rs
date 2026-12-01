@@ -423,6 +423,16 @@ pub struct ZoneSfxPlugin;
 
 impl Plugin for ZoneSfxPlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<crate::ui_sounds::TargetSounds>()
+            .add_systems(
+                Update,
+                (
+                    crate::ui_sounds::load_ui_sounds_system,
+                    crate::ui_sounds::target_sound_system.run_if(crate::camera::in_game),
+                    crate::ui_sounds::menu_cursor_sound_system,
+                )
+                    .before(crate::audio::play_sfx_system),
+            );
         app.add_systems(
             Update,
             crate::footsteps::self_footstep_system

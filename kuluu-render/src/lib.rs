@@ -94,6 +94,8 @@ pub mod target_ring;
 pub mod target_strobe;
 pub mod ui_element_atlas;
 pub mod ui_font;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod ui_sounds;
 pub mod vana_time;
 pub mod weather;
 pub mod weather_fx;
