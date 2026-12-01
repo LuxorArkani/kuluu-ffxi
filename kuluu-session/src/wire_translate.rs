@@ -71,7 +71,9 @@ pub fn state_to_snapshot(s: &SessionState) -> wire::SceneSnapshot {
         stats: s.char_stats.map(char_stats_to_wire),
         bazaar: s.bazaar.as_ref().map(bazaar_to_wire),
         auction: auction_to_wire(&s.auction),
-        play_time_s: 0,
+        play_time_s: s.play_time_at_login.map_or(0, |(seconds, at)| {
+            u64::from(seconds) + u64::from(crate::state::unix_now_secs().saturating_sub(at))
+        }),
 
         self_fishing: s.self_fishing.map(|f| wire::SelfFishing {
             phase: f.phase,

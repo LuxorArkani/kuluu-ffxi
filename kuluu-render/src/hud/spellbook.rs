@@ -325,7 +325,7 @@ pub struct BookAddButton;
 pub struct HudScrollList;
 
 const BOOK_WIDTH_PX: f32 = 580.0;
-const BOOK_OFFSET: Vec2 = Vec2::new(0.0, -80.0);
+const BOOK_OFFSET: Vec2 = Vec2::ZERO;
 const BOOK_LIST_WIDTH_PX: f32 = 340.0;
 const BOOK_LIST_HEIGHT_PX: f32 = 330.0;
 const BOOK_GAP_PX: f32 = 12.0;
@@ -381,7 +381,7 @@ pub fn spawn_spellbook(mut commands: Commands) {
     if !root_grouped() {
         return;
     }
-    let (mut container, pick) = window::centring_container();
+    let (mut container, pick) = window::top_anchored_container();
     container.display = Display::Flex;
     commands
         .spawn((crate::components::InGameEntity, container, pick))
@@ -452,14 +452,16 @@ pub fn spawn_spellbook(mut commands: Commands) {
                                     ..default()
                                 },
                             ));
-                            detail.spawn((
-                                BookDetailFacts,
-                                Node {
-                                    flex_direction: FlexDirection::Column,
-                                    row_gap: Val::Px(BOOK_FACT_GAP_PX),
-                                    ..default()
-                                },
-                            ));
+                            detail
+                                .spawn((
+                                    BookDetailFacts,
+                                    Node {
+                                        flex_direction: FlexDirection::Column,
+                                        row_gap: Val::Px(BOOK_FACT_GAP_PX),
+                                        ..default()
+                                    },
+                                ))
+                                .with_children(spawn_fact_lines);
                             detail
                                 .spawn((
                                     BookAddButton,
@@ -626,23 +628,49 @@ fn spawn_rows(list: &mut ChildSpawnerCommands, rows: &[BookRow], images: &[Optio
     }
 }
 
-fn spawn_facts(facts_node: &mut ChildSpawnerCommands, facts: &[(&'static str, String)]) {
-    for (label, value) in facts {
+/// The most facts that `book_details` gives for one entry.
+const BOOK_FACT_LINES: usize = 8;
+
+/// A line of the facts. Each line stays while the window lives, so a new selection changes the
+/// texts and does not move the layout.
+#[derive(Component)]
+pub struct BookFactLine(usize);
+
+#[derive(Component)]
+pub struct BookFactText {
+    line: usize,
+    value: bool,
+}
+
+fn spawn_fact_lines(facts_node: &mut ChildSpawnerCommands) {
+    for index in 0..BOOK_FACT_LINES {
         facts_node
-            .spawn(Node {
-                flex_direction: FlexDirection::Row,
-                justify_content: JustifyContent::SpaceBetween,
-                ..default()
-            })
+            .spawn((
+                BookFactLine(index),
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    justify_content: JustifyContent::SpaceBetween,
+                    display: Display::None,
+                    ..default()
+                },
+            ))
             .with_children(|line| {
                 line.spawn((
-                    Text::new(*label),
+                    BookFactText {
+                        line: index,
+                        value: false,
+                    },
+                    Text::new(""),
                     Typeface::Body,
                     style::text_font(BOOK_ROW_FONT_PX),
                     TextColor(palette::MUTED),
                 ));
                 line.spawn((
-                    Text::new(value.clone()),
+                    BookFactText {
+                        line: index,
+                        value: true,
+                    },
+                    Text::new(""),
                     Typeface::BodyStrong,
                     style::text_font(BOOK_ROW_FONT_PX),
                     TextColor(palette::TEXT),
@@ -683,7 +711,8 @@ pub fn update_spellbook(
     mut layers: ResMut<window::HudWindowStack>,
     mut window_q: Query<(Entity, &mut Node), With<SpellbookWindow>>,
     mut list_q: Query<(Entity, &mut ScrollPosition), With<BookList>>,
-    facts_q: Query<Entity, With<BookDetailFacts>>,
+    mut fact_lines: Query<(&BookFactLine, &mut Node), Without<SpellbookWindow>>,
+    mut fact_texts: Query<(&BookFactText, &mut Text), Without<BookDetailName>>,
     mut name_q: Query<&mut Text, With<BookDetailName>>,
     mut tabs: Query<(&BookTabLabel, &mut TextColor)>,
     mut rows_q: Query<(&BookRowNode, &Hovered, &mut BackgroundColor)>,
@@ -742,12 +771,32 @@ pub fn update_spellbook(
                 .as_ref()
                 .map_or_else(|| BOOK_NO_SELECTION.to_string(), |row| row.name.clone());
         }
-        if let Ok(facts_node) = facts_q.single() {
-            let facts = selected.as_ref().map(book_details).unwrap_or_default();
-            commands
-                .entity(facts_node)
-                .despawn_related::<Children>()
-                .with_children(|node| spawn_facts(node, &facts));
+        let facts = selected.as_ref().map(book_details).unwrap_or_default();
+        for (line, mut node) in &mut fact_lines {
+            let display = if line.0 < facts.len() {
+                Display::Flex
+            } else {
+                Display::None
+            };
+            if node.display != display {
+                node.display = display;
+            }
+        }
+        for (part, mut text) in &mut fact_texts {
+            let want =
+                facts.get(part.line).map_or(
+                    "",
+                    |(label, value)| {
+                        if part.value {
+                            value.as_str()
+                        } else {
+                            label
+                        }
+                    },
+                );
+            if **text != want {
+                **text = want.to_string();
+            }
         }
         *detailed = Some(selected);
     }

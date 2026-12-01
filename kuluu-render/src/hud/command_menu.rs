@@ -44,7 +44,7 @@ pub fn spawn_command_menu(mut commands: Commands) {
         .spawn((
             crate::components::InGameEntity,
             CommandMenuRoot,
-            window::centring_container(),
+            window::top_anchored_container(),
         ))
         .with_children(|screen| {
             screen

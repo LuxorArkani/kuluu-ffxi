@@ -882,7 +882,7 @@ pub fn spawn_main_menu(mut commands: Commands) {
             .spawn((
                 crate::components::InGameEntity,
                 MainMenu,
-                crate::hud::window::centring_container(),
+                crate::hud::window::top_anchored_container(),
             ))
             .with_children(spawn_pane_column);
         return;

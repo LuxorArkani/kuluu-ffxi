@@ -153,7 +153,7 @@ fn spawn_equipment_window(commands: &mut Commands, placeholder: Handle<Image>) {
         .spawn((
             crate::components::InGameEntity,
             EquipScreenRoot,
-            window::centring_container(),
+            window::top_anchored_container(),
         ))
         .with_children(|screen| {
             let (mut frame, frame_bg, frame_border) = window::window_frame();

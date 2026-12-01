@@ -1114,6 +1114,10 @@ fn handle_sub_packet(
                     let _ = event_tx.send(AgentEvent::VanaTimeSynced { game_time });
                 }
 
+                if let Some(seconds) = login.play_time {
+                    let _ = event_tx.send(AgentEvent::PlayTimeSynced { seconds });
+                }
+
                 // 0x037 CHAR_STATUS is only re-sent on a status *change*, so a
                 // character who zoned in still KO'd would carry no homepoint
                 // timer until then. Emitted after ZoneChanged, which clears it.

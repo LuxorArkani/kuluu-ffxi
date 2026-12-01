@@ -135,6 +135,21 @@ pub fn centring_container() -> (Node, Pickable) {
     )
 }
 
+/// The distance from the top of the screen to a window in a `top_anchored_container`, in percent
+/// of the screen height.
+const TOP_ANCHOR_VH: f32 = 14.0;
+
+/// A full-screen node that puts a window in the middle of the screen width, below the top edge.
+/// The top of the window stays where it is when the content of the window changes its height. A
+/// window in a `centring_container` moves up and down when its height changes, and a part under
+/// the pointer can then move away from the pointer.
+pub fn top_anchored_container() -> (Node, Pickable) {
+    let (mut node, pick) = centring_container();
+    node.align_items = AlignItems::FlexStart;
+    node.padding = UiRect::top(Val::Vh(TOP_ANCHOR_VH));
+    (node, pick)
+}
+
 /// The outer chrome of a window: a charcoal panel with a gold edge and round corners.
 pub fn window_frame() -> (Node, BackgroundColor, BorderColor) {
     let (mut node, _, _) = style::window_frame();

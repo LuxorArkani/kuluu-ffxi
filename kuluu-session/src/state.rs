@@ -468,7 +468,7 @@ pub enum PartyOp {
     },
 }
 
-fn unix_now_secs() -> u32 {
+pub(crate) fn unix_now_secs() -> u32 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs() as u32)
@@ -668,6 +668,11 @@ pub struct SessionState {
     /// local-clock Unix seconds, as for `ability_recasts`.
     #[serde(default)]
     pub spell_recasts: Vec<(u16, u32)>,
+
+    /// The play time of the character from s2c 0x00A LOGIN, in seconds, and the local-clock
+    /// Unix second at which the client received it.
+    #[serde(default)]
+    pub play_time_at_login: Option<(u32, u32)>,
 
     /// The status icons of the other party members, from s2c 0x076 GROUP_EFFECTS.
     #[serde(default)]
@@ -2589,6 +2594,10 @@ impl SessionState {
                 self.spell_recasts.push((*spell_id, *expiry));
                 true
             }
+            AgentEvent::PlayTimeSynced { seconds } => {
+                self.play_time_at_login = Some((*seconds, unix_now_secs()));
+                true
+            }
             AgentEvent::PartyEffectsUpdated { members } => {
                 let changed = self.party_effects != *members;
                 self.party_effects.clone_from(members);
@@ -3019,6 +3028,12 @@ pub enum AgentEvent {
     SpellRecastStarted {
         spell_id: u16,
         expiry: u32,
+    },
+
+    /// s2c 0x00A LOGIN `PlayTime`
+    /// (vendor/server/src/map/packets/s2c/0x00a_login.cpp): the play time of the character.
+    PlayTimeSynced {
+        seconds: u32,
     },
 
     PartyEffectsUpdated {

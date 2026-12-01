@@ -109,6 +109,11 @@ pub struct ServerLogin {
     /// the raw counter needs.
     pub dead_counter: Option<u32>,
 
+    /// `PlayTime`: the play time of the character in seconds
+    /// (vendor/server/src/map/packets/s2c/0x00a_login.cpp `GetPlayTime`). `None` when the
+    /// body stopped short of the field.
+    pub play_time: Option<u32>,
+
     /// Weather in force as the character zones in.
     ///
     /// The server sends 0x057 WEATHER only when the weather *changes*
@@ -245,6 +250,8 @@ impl ServerLogin {
     /// (research/XIClient/src/XIClient/source/Game/Net/Packets/s2c/0x00A.cpp S2C::RecvLogin,
     /// research/XIClient/src/XIClient/include/Game/Net/Packets/s2c/0x00A.h).
     pub const DEAD_COUNTER_OFFSET: usize = 0xA0;
+    /// `PlayTime` is the u32 before `DeadCounter`.
+    pub const PLAY_TIME_OFFSET: usize = 0x9C;
 
     /// `PosHead.server_status` while a zone-in event is pending — the packet's
     /// event fields are only written then, and event id 0 is a real cutscene
@@ -315,6 +322,13 @@ impl ServerLogin {
                     .unwrap(),
             )
         });
+        let play_time = (body.len() >= Self::DEAD_COUNTER_OFFSET).then(|| {
+            u32::from_le_bytes(
+                body[Self::PLAY_TIME_OFFSET..Self::PLAY_TIME_OFFSET + 4]
+                    .try_into()
+                    .unwrap(),
+            )
+        });
         let weather = (body.len() >= Self::WEATHER_OFFSET_TIME_OFFSET + 4).then(|| {
             let u16_at = |off: usize| u16::from_le_bytes(body[off..off + 2].try_into().unwrap());
             let u32_at = |off: usize| u32::from_le_bytes(body[off..off + 4].try_into().unwrap());
@@ -339,6 +353,7 @@ impl ServerLogin {
             zone_in_event,
             look: LookData::decode_grap_id_tbl(body, Self::GRAP_ID_TBL_OFFSET),
             dead_counter,
+            play_time,
             weather,
         })
     }

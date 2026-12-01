@@ -198,7 +198,7 @@ fn spawn_profile_window_body(p: &mut ChildSpawnerCommands) {
 
 /// The profile as a window beside the Status list, for the grouped command panel.
 fn spawn_status_window(commands: &mut Commands) {
-    let (mut container, pick) = crate::hud::window::centring_container();
+    let (mut container, pick) = crate::hud::window::top_anchored_container();
     container.display = Display::Flex;
     commands
         .spawn((crate::components::InGameEntity, container, pick))
@@ -443,10 +443,10 @@ const PAGE_ROW_FONT_PX: f32 = 13.0;
 const PAGE_ROW_GAP_PX: f32 = 3.0;
 const PAGE_EMPTY_TEXT: &str = "No data from the server.";
 /// The colour of a value at its cap. Retail shows a capped skill in blue.
-const PAGE_CAPPED: Color = Color::srgb(0.47, 0.72, 1.0);
+pub(crate) const PAGE_CAPPED: Color = Color::srgb(0.47, 0.72, 1.0);
 
 fn spawn_status_page_window(commands: &mut Commands) {
-    let (mut container, pick) = crate::hud::window::centring_container();
+    let (mut container, pick) = crate::hud::window::top_anchored_container();
     container.display = Display::Flex;
     commands
         .spawn((crate::components::InGameEntity, container, pick))
@@ -679,7 +679,7 @@ pub fn update_status_panel(
     }
 }
 
-fn profile_header(
+pub(crate) fn profile_header(
     snap: &kuluu_snapshot::SceneSnapshot,
     me: Option<&kuluu_snapshot::PartyMember>,
 ) -> String {
@@ -712,7 +712,7 @@ pub(crate) fn job_abbrev(job_id: u8) -> String {
     }
 }
 
-fn attr_value(stats: &kuluu_snapshot::CharStats, attr_index: usize) -> Option<u16> {
+pub(crate) fn attr_value(stats: &kuluu_snapshot::CharStats, attr_index: usize) -> Option<u16> {
     Some(match attr_index {
         0 => stats.str_,
         1 => stats.dex,

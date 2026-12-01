@@ -353,7 +353,7 @@ fn spawn_item_window(commands: &mut Commands, placeholder: Handle<Image>) {
         .spawn((
             crate::components::InGameEntity,
             ItemWindowRoot,
-            window::centring_container(),
+            window::top_anchored_container(),
         ))
         .with_children(|screen| {
             let (mut frame, bg, border) = window::window_frame();

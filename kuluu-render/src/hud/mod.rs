@@ -40,6 +40,7 @@ pub mod panel_column;
 pub mod quick_action;
 pub mod stair_debug;
 // (roster mockup deleted — real party/self HUD is party_frame.rs)
+pub mod character_window;
 pub mod party_frame;
 pub mod party_window;
 pub mod self_fishing;
@@ -447,6 +448,16 @@ impl Plugin for HudPlugin {
                 action_bar::update_cast_bar,
             ),
         );
+        app.init_resource::<character_window::CharacterWindowOpen>();
+        app.add_systems(
+            Update,
+            (
+                character_window::character_window_toggle_system
+                    .after(window::hud_window_press_system),
+                character_window::update_character_window,
+            )
+                .chain(),
+        );
         app.init_resource::<spellbook::Spellbook>();
         app.add_message::<spellbook::SpellbookToggle>();
         app.add_systems(
@@ -778,6 +789,7 @@ pub fn add_hud_spawners<L: bevy::ecs::schedule::ScheduleLabel + Clone>(app: &mut
             action_bar::spawn_action_bar,
             party_window::spawn_party_hud,
             spellbook::spawn_spellbook,
+            character_window::spawn_character_window,
             chat_panel::spawn_chat_window,
             equipment_screen::spawn_equipment_screen,
             delivery::spawn_delivery_screen,
