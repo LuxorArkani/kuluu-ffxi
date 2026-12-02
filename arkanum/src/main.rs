@@ -7,6 +7,7 @@
 mod action_bar;
 mod bag;
 mod chat;
+mod defeat;
 mod dialogue;
 mod frames;
 mod login;
@@ -178,6 +179,7 @@ fn main() -> Result<()> {
         .init_resource::<bag::BagUi>()
         .init_resource::<map::MapUi>()
         .init_resource::<party::PlayerMenu>()
+        .init_resource::<defeat::DefeatUi>()
         .init_resource::<menu::GameMenu>();
     kuluu::view_native::action_bar::register_store(&mut app);
 
@@ -199,6 +201,7 @@ fn main() -> Result<()> {
             bag::spawn_bag,
             map::spawn_map,
             party::spawn_party_ui,
+            defeat::spawn_defeat,
             menu::spawn_menu,
             login::spawn_login,
             login::start_alone_system,
@@ -259,7 +262,12 @@ fn main() -> Result<()> {
     );
     app.add_systems(
         Update,
-        (party::party_input_system, party::update_party_ui)
+        (
+            party::party_input_system,
+            party::update_party_ui,
+            defeat::defeat_input_system,
+            defeat::update_defeat,
+        )
             .chain()
             .run_if(in_world)
             .after(chat::chat_input_system)
