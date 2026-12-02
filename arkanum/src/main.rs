@@ -218,7 +218,11 @@ fn main() -> Result<()> {
     let in_world = resource_exists::<CommandTx>;
     app.add_systems(
         Update,
-        (frames::update_frames, frames::frame_click_system)
+        (
+            frames::update_frames,
+            frames::update_frame_icons,
+            frames::frame_click_system,
+        )
             .chain()
             .run_if(in_world)
             .after(ui::pointer_on_ui_system)

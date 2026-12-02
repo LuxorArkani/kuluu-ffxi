@@ -3,11 +3,18 @@
 //! The first row is the character of the player. The rows under it are the
 //! other members of the party. Each row is made one time and each value
 //! changes in its place. A left click on a row makes that member the target.
+//! Each row has the icons of the status effects of its member. The pointer on
+//! an icon shows the name of the effect, and the time that it has left when the
+//! effect is on the character of the player. A right click on an icon of the
+//! character removes the effect, when the game lets the player remove it.
 
 use bevy::prelude::*;
+use kuluu::view_native::input::CommandTx;
+use kuluu_render::hud::action_bar::{SlotIcon, SlotIconLoader};
 use kuluu_render::hud::style::text_font;
 use kuluu_render::snapshot::resolve_self;
 use kuluu_render::{MousePointer, SceneState, Target};
+use kuluu_session::state::AgentCommand;
 use kuluu_snapshot::{PartyMember, SceneSnapshot};
 
 use crate::ui::{palette, Movable, UiBlock, UnderPointer};
@@ -30,6 +37,13 @@ const HEALTH_BAR_PX: f32 = 14.0;
 const SMALL_BAR_PX: f32 = 11.0;
 const BAR_RADIUS_PX: f32 = 3.0;
 const PERCENT_FULL: f32 = 100.0;
+/// Each row shows this many status effects.
+const ICONS_PER_ROW: usize = 20;
+const STATUS_ICON_PX: f32 = 18.0;
+const STATUS_GAP_PX: f32 = 2.0;
+const TIP_FONT_PX: f32 = 12.0;
+const SECS_PER_MINUTE: u32 = 60;
+const SECS_PER_HOUR: u32 = 3600;
 /// The TP value that fills the TP bar.
 const TP_FULL: u32 = 3000;
 const MANA: Color = Color::srgb(0.24, 0.46, 0.80);
@@ -48,6 +62,14 @@ enum Bar {
 
 #[derive(Component)]
 pub struct FrameRow(usize);
+
+/// An icon of a status effect: the row, then the place in the row.
+#[derive(Component)]
+pub struct FrameIcon(usize, usize);
+
+/// The line that names the status effect under the pointer.
+#[derive(Component)]
+pub struct FrameTip;
 
 #[derive(Component)]
 pub struct FrameName(usize);
@@ -177,9 +199,183 @@ pub fn spawn_frames(mut commands: Commands) {
                         for bar in [Bar::Health, Bar::Mana, Bar::Tp] {
                             spawn_bar(row, index, bar);
                         }
+                        row.spawn((
+                            Node {
+                                flex_wrap: FlexWrap::Wrap,
+                                column_gap: Val::Px(STATUS_GAP_PX),
+                                row_gap: Val::Px(STATUS_GAP_PX),
+                                ..default()
+                            },
+                            Pickable::IGNORE,
+                        ))
+                        .with_children(|strip| {
+                            for place in 0..ICONS_PER_ROW {
+                                strip.spawn((
+                                    FrameIcon(index, place),
+                                    ImageNode::default(),
+                                    Node {
+                                        display: Display::None,
+                                        width: Val::Px(STATUS_ICON_PX),
+                                        height: Val::Px(STATUS_ICON_PX),
+                                        ..default()
+                                    },
+                                ));
+                            }
+                        });
                     });
             }
+            window.spawn((
+                FrameTip,
+                Text::new(""),
+                text_font(TIP_FONT_PX),
+                TextColor(palette::NOTICE),
+                Node {
+                    display: Display::None,
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ));
         });
+}
+
+/// A status effect of a member: the icon, and the time of its end when the server gives one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Effect {
+    icon: u16,
+    /// The Unix time of the end. Zero is an effect with no end.
+    ends_at: u32,
+}
+
+fn member_effects(snap: &SceneSnapshot, id: u32) -> Vec<Effect> {
+    if Some(id) == snap.self_char_id {
+        return snap
+            .status_icons
+            .iter()
+            .enumerate()
+            .map(|(place, icon)| Effect {
+                icon: *icon,
+                ends_at: snap.status_icon_expiries.get(place).copied().unwrap_or(0),
+            })
+            .collect();
+    }
+    snap.party_effects
+        .iter()
+        .find(|member| member.id == id)
+        .map(|member| {
+            member
+                .icons
+                .iter()
+                .map(|icon| Effect {
+                    icon: *icon,
+                    ends_at: 0,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn time_left(seconds: u32) -> String {
+    let (hours, minutes) = (
+        seconds / SECS_PER_HOUR,
+        (seconds % SECS_PER_HOUR) / SECS_PER_MINUTE,
+    );
+    if hours > 0 {
+        format!("{hours} h {minutes:02} min")
+    } else {
+        format!("{minutes}:{:02}", seconds % SECS_PER_MINUTE)
+    }
+}
+
+/// The line for the status effect under the pointer.
+fn effect_line(effect: Effect, now: u32, own: bool) -> String {
+    let name = ffxi_vocab::status_names::lookup(effect.icon)
+        .map_or_else(|| format!("Effect {}", effect.icon), str::to_string);
+    let left = effect.ends_at.saturating_sub(now);
+    let removable = own && ffxi_vocab::status_effects::is_cancelable(effect.icon);
+    match (left > 0, removable) {
+        (true, true) => format!("{name}  {}  (right click removes it)", time_left(left)),
+        (true, false) => format!("{name}  {}", time_left(left)),
+        (false, true) => format!("{name}  (right click removes it)"),
+        (false, false) => name,
+    }
+}
+
+fn unix_now() -> u32 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() as u32)
+}
+
+/// The icons of the status effects, the line for the icon under the pointer, and the right click
+/// that removes an effect of the character.
+#[allow(clippy::too_many_arguments)]
+pub fn update_frame_icons(
+    scene: Res<SceneState>,
+    members: Res<FrameMembers>,
+    under: Res<UnderPointer>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    pointer: Res<MousePointer>,
+    cmd_tx: Option<Res<CommandTx>>,
+    mut loader: SlotIconLoader,
+    mut icons: Query<(Entity, &FrameIcon, &mut ImageNode, &mut Node), Without<FrameTip>>,
+    mut tip: Query<(&mut Text, &mut Node), With<FrameTip>>,
+) {
+    let snap = &scene.snapshot;
+    let effects: Vec<Vec<Effect>> = members
+        .0
+        .iter()
+        .map(|id| member_effects(snap, *id))
+        .collect();
+    let mut hovered = None;
+    for (entity, icon, mut image, mut node) in &mut icons {
+        let effect = effects.get(icon.0).and_then(|row| row.get(icon.1)).copied();
+        let display = if effect.is_some() {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != display {
+            node.display = display;
+        }
+        let Some(effect) = effect else {
+            continue;
+        };
+        if let Some(handle) = loader.image(SlotIcon::Status(effect.icon)) {
+            if image.image != handle {
+                image.image = handle;
+            }
+        }
+        if under.0.contains(&entity) {
+            hovered = Some((icon.0, effect));
+        }
+    }
+    let own_row = |row: usize| members.0.get(row).copied() == snap.self_char_id;
+    let line = hovered.map(|(row, effect)| effect_line(effect, unix_now(), own_row(row)));
+    if let Ok((mut text, mut node)) = tip.single_mut() {
+        let display = if line.is_some() {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != display {
+            node.display = display;
+        }
+        if let Some(line) = line {
+            if text.0 != line {
+                text.0 = line;
+            }
+        }
+    }
+    let asked = buttons.just_released(MouseButton::Right)
+        && !pointer.right_dragged
+        && !pointer.right_drag_ended;
+    if let (Some((row, effect)), true, Some(cmd_tx)) = (hovered, asked, cmd_tx) {
+        if own_row(row) && ffxi_vocab::status_effects::is_cancelable(effect.icon) {
+            let _ = cmd_tx
+                .0
+                .try_send(AgentCommand::CancelBuff { icon: effect.icon });
+        }
+    }
 }
 
 /// The members that the rows show: the character, then the other members of its party.
@@ -335,15 +531,19 @@ pub fn frame_click_system(
     under: Res<UnderPointer>,
     members: Res<FrameMembers>,
     rows: Query<&FrameRow>,
+    icons: Query<(), With<FrameIcon>>,
     mut target: ResMut<Target>,
     mut player_menu: ResMut<crate::party::PlayerMenu>,
 ) {
     let clicked = buttons.just_released(MouseButton::Left)
         && !pointer.left_dragged
         && !pointer.left_drag_ended;
+    // A right click on a status icon is for the icon, not for the menu of the member.
+    let on_icon = under.0.iter().any(|entity| icons.contains(*entity));
     let menu_asked = buttons.just_released(MouseButton::Right)
         && !pointer.right_dragged
-        && !pointer.right_drag_ended;
+        && !pointer.right_drag_ended
+        && !on_icon;
     if !clicked && !menu_asked {
         return;
     }
@@ -365,6 +565,40 @@ pub fn frame_click_system(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const PROTECT: u16 = 40;
+
+    #[test]
+    fn the_character_has_the_time_of_its_effects_and_a_member_has_the_icons_only() {
+        let mut snap = SceneSnapshot {
+            self_char_id: Some(5),
+            status_icons: vec![PROTECT, 41],
+            status_icon_expiries: vec![1_000, 0],
+            ..default()
+        };
+        snap.party_effects = vec![kuluu_snapshot::PartyMemberEffects {
+            id: 2,
+            icons: vec![PROTECT],
+        }];
+        let own = member_effects(&snap, 5);
+        assert_eq!(own.len(), 2);
+        assert_eq!(own[0].ends_at, 1_000);
+        assert_eq!(
+            member_effects(&snap, 2),
+            vec![Effect {
+                icon: PROTECT,
+                ends_at: 0
+            }]
+        );
+        assert!(member_effects(&snap, 9).is_empty());
+        let line = effect_line(own[0], 900, false);
+        assert_eq!(line, "Protect  1:40");
+        assert_eq!(effect_line(own[1], 900, false), "Shell");
+        assert_eq!(
+            time_left(2 * SECS_PER_HOUR + 5 * SECS_PER_MINUTE),
+            "2 h 05 min"
+        );
+    }
 
     fn member(id: u32, party_no: u8) -> PartyMember {
         PartyMember {
