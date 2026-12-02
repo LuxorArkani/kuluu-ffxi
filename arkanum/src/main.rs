@@ -10,6 +10,7 @@ mod chat;
 mod dialogue;
 mod frames;
 mod login;
+mod map;
 mod menu;
 mod movement;
 mod portrait;
@@ -174,6 +175,7 @@ fn main() -> Result<()> {
         .init_resource::<dialogue::Dialogue>()
         .init_resource::<shop::ShopUi>()
         .init_resource::<bag::BagUi>()
+        .init_resource::<map::MapUi>()
         .init_resource::<menu::GameMenu>();
     kuluu::view_native::action_bar::register_store(&mut app);
 
@@ -193,6 +195,7 @@ fn main() -> Result<()> {
             dialogue::spawn_dialogue,
             shop::spawn_shop,
             bag::spawn_bag,
+            map::spawn_map,
             menu::spawn_menu,
             login::spawn_login,
             login::start_alone_system,
@@ -228,6 +231,9 @@ fn main() -> Result<()> {
             bag::bag_input_system,
             bag::update_bag,
             bag::update_bag_detail,
+            map::map_input_system,
+            map::update_map,
+            map::update_map_markers,
             dialogue::dialogue_input_system,
             dialogue::update_dialogue,
             portrait::aim_portrait_system,

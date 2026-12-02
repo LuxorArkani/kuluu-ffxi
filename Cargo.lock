@@ -322,6 +322,7 @@ dependencies = [
  "ffxi-proto",
  "ffxi-vocab",
  "kuluu",
+ "kuluu-nav",
  "kuluu-render",
  "kuluu-session",
  "kuluu-snapshot",

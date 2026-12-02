@@ -18,6 +18,7 @@ ffxi-dat = { path = "../ffxi-dat" }
 ffxi-proto = { path = "../ffxi-proto" }
 ffxi-vocab = { path = "../ffxi-vocab" }
 kuluu = { path = "../kuluu" }
+kuluu-nav = { path = "../kuluu-nav" }
 kuluu-render = { path = "../kuluu-render" }
 kuluu-session = { path = "../kuluu-session" }
 kuluu-snapshot = { path = "../kuluu-snapshot" }
