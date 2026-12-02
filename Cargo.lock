@@ -312,6 +312,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "arkanum"
+version = "0.8.0"
+dependencies = [
+ "anyhow",
+ "bevy",
+ "clap",
+ "ffxi-dat",
+ "ffxi-proto",
+ "kuluu",
+ "kuluu-render",
+ "kuluu-session",
+ "kuluu-snapshot",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "arrayref"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"

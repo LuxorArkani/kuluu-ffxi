@@ -1,0 +1,25 @@
+[package]
+name = "arkanum"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Arkanum: a mouse-first front end on the Kuluu engine."
+
+[[bin]]
+name = "arkanum"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+bevy = { workspace = true }
+clap.workspace = true
+ffxi-dat = { path = "../ffxi-dat" }
+ffxi-proto = { path = "../ffxi-proto" }
+kuluu = { path = "../kuluu" }
+kuluu-render = { path = "../kuluu-render" }
+kuluu-session = { path = "../kuluu-session" }
+kuluu-snapshot = { path = "../kuluu-snapshot" }
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
