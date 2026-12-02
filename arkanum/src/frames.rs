@@ -259,7 +259,8 @@ pub fn update_frames(
     // The server does not always give the name and the zone of the character in its own row.
     let own = |member: &PartyMember| Some(member.id) == snap.self_char_id;
     let here = |member: &PartyMember| {
-        own(member) || snap.zone_id.is_none_or(|zone| member.zone_no == zone)
+        // The server gives area 0 for a member that is in the area of the character.
+        own(member) || member.zone_no == 0 || snap.zone_id.is_none_or(|zone| member.zone_no == zone)
     };
     for (entity, row, mut node, mut fill) in &mut rows {
         let member = shown.get(row.0);
@@ -335,11 +336,15 @@ pub fn frame_click_system(
     members: Res<FrameMembers>,
     rows: Query<&FrameRow>,
     mut target: ResMut<Target>,
+    mut player_menu: ResMut<crate::party::PlayerMenu>,
 ) {
     let clicked = buttons.just_released(MouseButton::Left)
         && !pointer.left_dragged
         && !pointer.left_drag_ended;
-    if !clicked {
+    let menu_asked = buttons.just_released(MouseButton::Right)
+        && !pointer.right_dragged
+        && !pointer.right_drag_ended;
+    if !clicked && !menu_asked {
         return;
     }
     let member = under
@@ -350,6 +355,9 @@ pub fn frame_click_system(
     if let Some(id) = member {
         if target.id != Some(*id) {
             target.id = Some(*id);
+        }
+        if menu_asked {
+            player_menu.request = Some(*id);
         }
     }
 }

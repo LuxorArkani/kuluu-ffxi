@@ -13,6 +13,7 @@ mod login;
 mod map;
 mod menu;
 mod movement;
+mod party;
 mod portrait;
 mod shop;
 mod target_frame;
@@ -176,6 +177,7 @@ fn main() -> Result<()> {
         .init_resource::<shop::ShopUi>()
         .init_resource::<bag::BagUi>()
         .init_resource::<map::MapUi>()
+        .init_resource::<party::PlayerMenu>()
         .init_resource::<menu::GameMenu>();
     kuluu::view_native::action_bar::register_store(&mut app);
 
@@ -196,6 +198,7 @@ fn main() -> Result<()> {
             shop::spawn_shop,
             bag::spawn_bag,
             map::spawn_map,
+            party::spawn_party_ui,
             menu::spawn_menu,
             login::spawn_login,
             login::start_alone_system,
@@ -245,6 +248,14 @@ fn main() -> Result<()> {
             action_bar::update_cast_bar,
             action_bar::update_picker,
         )
+            .chain()
+            .run_if(in_world)
+            .after(chat::chat_input_system)
+            .before(targeting::click_system),
+    );
+    app.add_systems(
+        Update,
+        (party::party_input_system, party::update_party_ui)
             .chain()
             .run_if(in_world)
             .after(chat::chat_input_system)

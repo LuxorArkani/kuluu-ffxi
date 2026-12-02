@@ -18,6 +18,7 @@ use kuluu_snapshot::{Entity, EntityKind, ReactorGoal, SceneSnapshot};
 
 use crate::menu::GameMenu;
 use crate::movement::heading_to_forward;
+use crate::party::PlayerMenu;
 use crate::ui::{PointerOnUi, TextFocus};
 
 /// Tab does not select an entity that is farther than this.
@@ -68,7 +69,7 @@ fn engaged(snap: &SceneSnapshot) -> Option<u32> {
 fn default_action(snap: &SceneSnapshot, entity: &Entity) -> Result<Option<AgentCommand>, String> {
     let self_pos = snap.self_pos.pos;
     match entity.kind {
-        // The menu of a player comes with the menus.
+        // A player has a menu, not a default action.
         EntityKind::Pc => Ok(None),
         EntityKind::Mob => {
             match engage::rejection_line(entity, self_pos, snap.self_char_id, &snap.party) {
@@ -102,6 +103,7 @@ pub fn click_system(
     cmd_tx: Option<Res<CommandTx>>,
     mut target: ResMut<Target>,
     mut notice: ResMut<Notice>,
+    mut player_menu: ResMut<PlayerMenu>,
     mut state: Local<ClickState>,
 ) {
     let left_held = buttons.pressed(MouseButton::Left);
@@ -150,6 +152,10 @@ pub fn click_system(
         target.id = Some(id);
     }
     if !right_click && !double {
+        return;
+    }
+    if entity.kind == EntityKind::Pc {
+        player_menu.request = Some(id);
         return;
     }
     match default_action(snap, entity) {
