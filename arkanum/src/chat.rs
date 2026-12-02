@@ -4,12 +4,14 @@
 //! place. The chat line takes the keyboard only while the player types in it.
 //! A line that starts with `/` goes to the command parser of the engine.
 
+use bevy::ecs::system::SystemParam;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 use kuluu::view_native::command_surface::CommandSurface;
 use kuluu::view_native::input::CommandTx;
 use kuluu::view_native::slash_commands::{parse_slash, SlashOutcome};
 use kuluu_render::fishing_spot::FishingSpot;
+use kuluu_render::hud::action_bar::{ActionBar, SlotAction};
 use kuluu_render::hud::chat_panel::{channel_color, format_chat_line};
 use kuluu_render::hud::style::text_font;
 use kuluu_render::snapshot::{rendered_chat, system_chat_line};
@@ -254,83 +256,95 @@ fn send(scene: &mut SceneState, cmd_tx: &CommandTx, command: AgentCommand) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn submit(
-    line: &str,
-    scene: &mut SceneState,
-    cmd_tx: &CommandTx,
-    table: &SlashTable,
-    fishing: &FishingSpot,
-    target: &mut Target,
-    exit: &mut MessageWriter<AppExit>,
-) {
-    if !line.starts_with('/') {
-        send(
-            scene,
-            cmd_tx,
-            AgentCommand::Chat {
-                kind: CHAT_KIND_SAY,
-                text: line.to_string(),
-            },
-        );
-        return;
+/// Runs a line as if the player typed it in the chat line.
+#[derive(SystemParam)]
+pub struct Commander<'w> {
+    pub scene: ResMut<'w, SceneState>,
+    pub target: ResMut<'w, Target>,
+    pub bar: ResMut<'w, ActionBar>,
+    cmd_tx: Option<Res<'w, CommandTx>>,
+    table: Res<'w, SlashTable>,
+    fishing: Res<'w, FishingSpot>,
+    exit: MessageWriter<'w, AppExit>,
+}
+
+impl Commander<'_> {
+    pub fn system_line(&mut self, text: String) {
+        self.scene.push_local_toast(system_chat_line(text));
     }
-    let snap = &scene.snapshot;
-    let battle_target = match snap.current_goal {
-        Some(ReactorGoal::Engaged { target_id, .. }) => Some(target_id),
-        _ => None,
-    };
-    let outcome = parse_slash(
-        line,
-        &table.0,
-        &snap.entities,
-        snap.self_pos.pos,
-        target.id,
-        snap.zone_id,
-        snap.self_char_id,
-        &snap.party,
-        fishing.0,
-        battle_target,
-        snap.self_pet_targid,
-    );
-    match outcome {
-        SlashOutcome::Command(command) => send(scene, cmd_tx, command),
-        SlashOutcome::Commands(commands) => {
-            for command in commands {
-                send(scene, cmd_tx, command);
+
+    pub fn run(&mut self, line: &str) {
+        let Some(cmd_tx) = self.cmd_tx.as_deref() else {
+            return;
+        };
+        let scene = &mut *self.scene;
+        if !line.starts_with('/') {
+            send(
+                scene,
+                cmd_tx,
+                AgentCommand::Chat {
+                    kind: CHAT_KIND_SAY,
+                    text: line.to_string(),
+                },
+            );
+            return;
+        }
+        let snap = &scene.snapshot;
+        let battle_target = match snap.current_goal {
+            Some(ReactorGoal::Engaged { target_id, .. }) => Some(target_id),
+            _ => None,
+        };
+        let outcome = parse_slash(
+            line,
+            &self.table.0,
+            &snap.entities,
+            snap.self_pos.pos,
+            self.target.id,
+            snap.zone_id,
+            snap.self_char_id,
+            &snap.party,
+            self.fishing.0,
+            battle_target,
+            snap.self_pet_targid,
+        );
+        match outcome {
+            SlashOutcome::Command(command) => send(scene, cmd_tx, command),
+            SlashOutcome::Commands(commands) => {
+                for command in commands {
+                    send(scene, cmd_tx, command);
+                }
             }
-        }
-        SlashOutcome::SetTarget(id) => {
-            if target.id != id {
-                target.id = id;
+            SlashOutcome::SetTarget(id) => {
+                if self.target.id != id {
+                    self.target.id = id;
+                }
             }
+            SlashOutcome::SetBarSlot { slot, line } => {
+                if let Some(place) = self.bar.slots.get_mut(slot) {
+                    *place = line.map(SlotAction::Command);
+                }
+            }
+            SlashOutcome::SystemMessage(text) => scene.push_local_toast(system_chat_line(text)),
+            SlashOutcome::Quit => {
+                let _ = cmd_tx.0.try_send(AgentCommand::Disconnect);
+                self.exit.write_default();
+            }
+            _ => scene.push_local_toast(system_chat_line(
+                "Arkanum does not have that command yet.".to_string(),
+            )),
         }
-        SlashOutcome::SystemMessage(text) => scene.push_local_toast(system_chat_line(text)),
-        SlashOutcome::Quit => {
-            let _ = cmd_tx.0.try_send(AgentCommand::Disconnect);
-            exit.write_default();
-        }
-        _ => scene.push_local_toast(system_chat_line(
-            "Arkanum does not have that command yet.".to_string(),
-        )),
     }
 }
 
 /// Opens the chat line, puts the typed keys in it, and sends the line.
-#[allow(clippy::too_many_arguments)]
 pub fn chat_input_system(
     mut keys: MessageReader<KeyboardInput>,
     buttons: Res<ButtonInput<MouseButton>>,
     under: Res<UnderPointer>,
     input_boxes: Query<(), With<ChatInputBox>>,
-    table: Res<SlashTable>,
-    fishing: Res<FishingSpot>,
-    cmd_tx: Option<Res<CommandTx>>,
-    mut scene: ResMut<SceneState>,
-    mut target: ResMut<Target>,
+    mut commander: Commander,
     mut chat: ResMut<Chat>,
     mut focus: ResMut<TextFocus>,
-    mut exit: MessageWriter<AppExit>,
 ) {
     if focus.closed_this_frame {
         focus.closed_this_frame = false;
@@ -367,16 +381,8 @@ pub fn chat_input_system(
             Key::Enter => {
                 let line = std::mem::take(&mut chat.input);
                 let line = line.trim();
-                if let (false, Some(cmd_tx)) = (line.is_empty(), cmd_tx.as_deref()) {
-                    submit(
-                        line,
-                        &mut scene,
-                        cmd_tx,
-                        &table,
-                        &fishing,
-                        &mut target,
-                        &mut exit,
-                    );
+                if !line.is_empty() {
+                    commander.run(line);
                     chat.scroll = 0;
                 }
                 *focus = TextFocus {

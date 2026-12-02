@@ -129,7 +129,7 @@ fn target_token(flags: Option<TargetFlags>, target: Option<EntityKind>) -> &'sta
 
 /// The command line of a slot. The long command names work with and without the alias table of
 /// the install.
-fn command_line(
+pub fn command_line(
     action: &SlotAction,
     snap: &kuluu_snapshot::SceneSnapshot,
     target: Option<EntityKind>,
@@ -158,7 +158,7 @@ fn command_line(
 
 /// The command line of a slot with the focus target as its target. The id of the entity goes in
 /// the line: the command path takes an id where it takes a target token.
-fn focus_command_line(action: &SlotAction, focus: u32) -> Result<String, String> {
+pub fn focus_command_line(action: &SlotAction, focus: u32) -> Result<String, String> {
     match action {
         SlotAction::Spell(id) => Ok(format!("/magic {id} {focus}")),
         SlotAction::Ability(id) => Ok(format!("/jobability {id} {focus}")),
@@ -205,6 +205,15 @@ fn action_bar_use_system(
             Err(notice) => super::text_input::push_system_chat_line(&mut state, notice),
         }
     }
+}
+
+/// The bars of the file and their sync with `ActionBar`, for a host that has its own bar.
+pub fn register_store(app: &mut App) {
+    app.insert_resource(BarStore {
+        bars: load(),
+        key: None,
+    })
+    .add_systems(Update, sync_action_bar);
 }
 
 pub fn register(app: &mut App) {

@@ -4,6 +4,7 @@
 //! engine. It has no part of the interface or of the controls of Kuluu: the
 //! rules in `INTERACTION-RULES.md` are the specification for those.
 
+mod action_bar;
 mod chat;
 mod movement;
 mod target_frame;
@@ -153,6 +154,14 @@ fn insert_dat_roots(app: &mut App, dat_root: Option<Arc<ffxi_dat::DatRoot>>) {
     .insert_resource(kuluu_render::ffxi_actor_render::ActorDatRoot(
         dat_root.clone(),
     ))
+    .insert_resource(kuluu_render::hud::status_ribbon::StatusIconDatRoot(
+        dat_root.clone(),
+    ))
+    .insert_resource(kuluu_render::hud::item_dat_root::ItemDatRoot(
+        dat_root.clone(),
+    ))
+    .init_resource::<kuluu_render::hud::status_ribbon::StatusIconCache>()
+    .init_resource::<kuluu_render::hud::item_dat_root::ItemIconCache>()
     .insert_resource(kuluu_render::ffxi_actor_render::SpellSuffixCache::default())
     .insert_resource(kuluu_render::minimap::retail::MapCalibration::default())
     .insert_resource(kuluu_render::dat_root::SharedDatRoot(dat_root));
@@ -244,7 +253,10 @@ fn main() -> Result<()> {
     ));
     // The click rules of Arkanum take the place of the click system of the engine.
     app.insert_resource(kuluu_render::picking::WorldPickingEnabled(false))
-        .init_resource::<targeting::Notice>();
+        .init_resource::<targeting::Notice>()
+        .init_resource::<kuluu_render::hud::action_bar::ActionBar>()
+        .init_resource::<action_bar::Picker>();
+    kuluu::view_native::action_bar::register_store(&mut app);
 
     app.add_systems(
         Startup,
@@ -256,7 +268,22 @@ fn main() -> Result<()> {
             kuluu_render::hud::target_pointer::spawn_target_pointer,
             target_frame::spawn_target_frame,
             chat::spawn_chat_window,
+            action_bar::spawn_action_bar,
+            action_bar::spawn_picker,
         ),
+    );
+    app.add_systems(
+        Update,
+        (
+            action_bar::picker_input_system,
+            action_bar::bar_input_system,
+            action_bar::update_action_bar,
+            action_bar::update_cast_bar,
+            action_bar::update_picker,
+        )
+            .chain()
+            .after(chat::chat_input_system)
+            .before(targeting::click_system),
     );
     app.add_systems(
         Update,

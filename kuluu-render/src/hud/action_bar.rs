@@ -670,7 +670,11 @@ pub fn spawn_action_bar(mut commands: Commands) {
 }
 
 /// The seconds until the ability or the spell of the slot is ready, or 0.
-fn cooldown_seconds(action: &SlotAction, snap: &kuluu_snapshot::SceneSnapshot, now: u32) -> u32 {
+pub fn cooldown_seconds(
+    action: &SlotAction,
+    snap: &kuluu_snapshot::SceneSnapshot,
+    now: u32,
+) -> u32 {
     let (timers, key) = match action {
         SlotAction::Ability(id) => match ffxi_vocab::recast::ability_recast_id(*id) {
             Some(group) => (&snap.ability_recasts, group),
@@ -685,7 +689,7 @@ fn cooldown_seconds(action: &SlotAction, snap: &kuluu_snapshot::SceneSnapshot, n
         .map_or(0, |(_, expiry)| expiry.saturating_sub(now))
 }
 
-fn timer_text(seconds: u32) -> String {
+pub fn timer_text(seconds: u32) -> String {
     if seconds == 0 {
         String::new()
     } else if seconds >= SECONDS_PER_MINUTE {
