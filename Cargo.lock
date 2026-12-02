@@ -320,6 +320,7 @@ dependencies = [
  "clap",
  "ffxi-dat",
  "ffxi-proto",
+ "ffxi-vocab",
  "kuluu",
  "kuluu-render",
  "kuluu-session",
