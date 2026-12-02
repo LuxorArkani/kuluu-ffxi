@@ -11,6 +11,7 @@ mod defeat;
 mod dialogue;
 mod frames;
 mod login;
+mod loot;
 mod map;
 mod menu;
 mod movement;
@@ -202,6 +203,7 @@ fn main() -> Result<()> {
             map::spawn_map,
             party::spawn_party_ui,
             defeat::spawn_defeat,
+            loot::spawn_loot,
             menu::spawn_menu,
             login::spawn_login,
             login::start_alone_system,
@@ -267,6 +269,8 @@ fn main() -> Result<()> {
             party::update_party_ui,
             defeat::defeat_input_system,
             defeat::update_defeat,
+            loot::loot_input_system,
+            loot::update_loot,
         )
             .chain()
             .run_if(in_world)
