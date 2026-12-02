@@ -5,6 +5,7 @@
 //! rules in `INTERACTION-RULES.md` are the specification for those.
 
 mod action_bar;
+mod bag;
 mod chat;
 mod dialogue;
 mod frames;
@@ -172,6 +173,7 @@ fn main() -> Result<()> {
         .init_resource::<frames::FrameMembers>()
         .init_resource::<dialogue::Dialogue>()
         .init_resource::<shop::ShopUi>()
+        .init_resource::<bag::BagUi>()
         .init_resource::<menu::GameMenu>();
     kuluu::view_native::action_bar::register_store(&mut app);
 
@@ -190,6 +192,7 @@ fn main() -> Result<()> {
             frames::spawn_frames,
             dialogue::spawn_dialogue,
             shop::spawn_shop,
+            bag::spawn_bag,
             menu::spawn_menu,
             login::spawn_login,
             login::start_alone_system,
@@ -222,6 +225,9 @@ fn main() -> Result<()> {
             menu::update_menu,
             shop::shop_input_system,
             shop::update_shop,
+            bag::bag_input_system,
+            bag::update_bag,
+            bag::update_bag_detail,
             dialogue::dialogue_input_system,
             dialogue::update_dialogue,
             portrait::aim_portrait_system,

@@ -38,7 +38,7 @@ pub struct Notice {
 }
 
 impl Notice {
-    fn show(&mut self, text: String, now: f64) {
+    pub(crate) fn show(&mut self, text: String, now: f64) {
         self.text = text;
         self.until = now + NOTICE_SECS;
     }
