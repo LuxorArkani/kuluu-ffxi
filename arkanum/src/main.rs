@@ -4,6 +4,7 @@
 //! engine. It has no part of the interface or of the controls of Kuluu: the
 //! rules in `INTERACTION-RULES.md` are the specification for those.
 
+mod chat;
 mod movement;
 mod target_frame;
 mod targeting;
@@ -158,11 +159,16 @@ fn insert_dat_roots(app: &mut App, dat_root: Option<Arc<ffxi_dat::DatRoot>>) {
 }
 
 /// The wheel moves the camera nearer to the character and farther from it.
-fn wheel_zoom_system(pointer: Res<MousePointer>, chase: Option<ResMut<ChaseCamera>>) {
+fn wheel_zoom_system(
+    pointer: Res<MousePointer>,
+    on_ui: Res<ui::PointerOnUi>,
+    chase: Option<ResMut<ChaseCamera>>,
+) {
     let Some(mut chase) = chase else {
         return;
     };
-    if pointer.wheel == 0.0 {
+    // The wheel on a window moves the list under the pointer.
+    if pointer.wheel == 0.0 || on_ui.0 {
         return;
     }
     let scale = 1.0 - pointer.wheel.signum() * WHEEL_ZOOM_STEP;
@@ -208,6 +214,10 @@ fn main() -> Result<()> {
             .build()
             .disable::<bevy::log::LogPlugin>(),
     );
+    app.insert_resource(chat::SlashTable(
+        kuluu::view_native::command_surface::CommandSurface::from_dat_root(dat_root.as_deref()),
+    ))
+    .init_resource::<chat::Chat>();
     insert_dat_roots(&mut app, dat_root);
     app.insert_resource(Time::<Fixed>::from_hz(FIXED_HZ))
         .insert_resource(MouseScheme::Direct)
@@ -245,12 +255,16 @@ fn main() -> Result<()> {
             kuluu_render::camera::configure_gizmo_render_layer,
             kuluu_render::hud::target_pointer::spawn_target_pointer,
             target_frame::spawn_target_frame,
+            chat::spawn_chat_window,
         ),
     );
     app.add_systems(
         Update,
         (
-            targeting::click_system.after(ui::pointer_on_ui_system),
+            chat::chat_input_system.after(ui::pointer_on_ui_system),
+            chat::chat_pointer_system,
+            chat::update_chat_window,
+            targeting::click_system,
             targeting::tab_system,
             targeting::escape_system,
             targeting::drop_lost_target_system,

@@ -58,6 +58,7 @@ pub fn move_self_system(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     pointer: Res<MousePointer>,
+    focus: Res<crate::ui::TextFocus>,
     state: Res<SceneState>,
     chase: Option<Res<ChaseCamera>>,
     collision: Res<MzbCollisionGeometry>,
@@ -114,7 +115,12 @@ pub fn move_self_system(
     let speed = move_speed_yps(self_pos.speed, snap.self_mount.is_some());
     let dt = time.delta_secs();
 
-    let (forward, sideways) = move_axes(&keys, &pointer);
+    // The keys go to the text box while the player types. The mouse run does not stop.
+    let (forward, sideways) = if focus.active {
+        move_axes(&ButtonInput::default(), &pointer)
+    } else {
+        move_axes(&keys, &pointer)
+    };
     let moving = forward != 0.0 || sideways != 0.0;
     let heading = if moving {
         camera_relative_motion_heading(heading_for_yaw(chase.yaw), forward, sideways)

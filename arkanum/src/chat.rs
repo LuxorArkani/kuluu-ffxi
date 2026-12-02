@@ -1,0 +1,518 @@
+//! The chat window: the log, its tabs and the chat line. Tier: client-only.
+//!
+//! The rows of the log are made one time and each row changes its text in its
+//! place. The chat line takes the keyboard only while the player types in it.
+//! A line that starts with `/` goes to the command parser of the engine.
+
+use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::prelude::*;
+use kuluu::view_native::command_surface::CommandSurface;
+use kuluu::view_native::input::CommandTx;
+use kuluu::view_native::slash_commands::{parse_slash, SlashOutcome};
+use kuluu_render::fishing_spot::FishingSpot;
+use kuluu_render::hud::chat_panel::{channel_color, format_chat_line};
+use kuluu_render::hud::style::text_font;
+use kuluu_render::snapshot::{rendered_chat, system_chat_line};
+use kuluu_render::{MousePointer, SceneState, Target};
+use kuluu_session::state::AgentCommand;
+use kuluu_snapshot::{ChatChannel, ChatLine, ReactorGoal};
+
+use crate::ui::{palette, Movable, TextFocus, UiBlock, UnderPointer};
+
+const WINDOW_WIDTH_PX: f32 = 520.0;
+const WINDOW_HEIGHT_PX: f32 = 250.0;
+const WINDOW_EDGE_GAP_PX: f32 = 16.0;
+const WINDOW_PAD_PX: f32 = 6.0;
+const WINDOW_GAP_PX: f32 = 4.0;
+const WINDOW_BORDER_PX: f32 = 1.0;
+const WINDOW_RADIUS_PX: f32 = 6.0;
+const TAB_FONT_PX: f32 = 12.0;
+const TAB_PAD_X_PX: f32 = 10.0;
+const TAB_PAD_Y_PX: f32 = 3.0;
+const TAB_GAP_PX: f32 = 4.0;
+const TAB_RADIUS_PX: f32 = 4.0;
+const LINE_FONT_PX: f32 = 14.0;
+const LINE_GAP_PX: f32 = 1.0;
+const INPUT_PAD_PX: f32 = 5.0;
+const INPUT_RADIUS_PX: f32 = 4.0;
+const PERCENT_FULL: f32 = 100.0;
+/// The log has this many rows. More rows than the window can show at one time.
+const LOG_ROWS: usize = 40;
+/// One step of the wheel moves the log by this many lines.
+const WHEEL_LINES: usize = 3;
+/// The chat line does not take more characters than this.
+const INPUT_MAX_CHARS: usize = 120;
+/// The chat kind of the Say channel on the wire.
+const CHAT_KIND_SAY: u8 = 0;
+const CARET: &str = "_";
+const HINT: &str = "Press Space or Enter to chat, / for a command";
+const TAB_IDLE: Color = Color::srgba(1.0, 1.0, 1.0, 0.06);
+const TAB_ACTIVE: Color = Color::srgba(0.71, 0.64, 0.48, 0.35);
+
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ChatTab {
+    /// Each line that is not a battle line.
+    #[default]
+    General,
+    Battle,
+    All,
+}
+
+impl ChatTab {
+    const EACH: [ChatTab; 3] = [ChatTab::General, ChatTab::Battle, ChatTab::All];
+
+    fn label(self) -> &'static str {
+        match self {
+            ChatTab::General => "General",
+            ChatTab::Battle => "Battle",
+            ChatTab::All => "All",
+        }
+    }
+
+    fn shows(self, channel: ChatChannel) -> bool {
+        match (self, channel) {
+            (_, ChatChannel::Debug) => false,
+            (ChatTab::All, _) => true,
+            (ChatTab::Battle, channel) => channel == ChatChannel::Battle,
+            (ChatTab::General, channel) => channel != ChatChannel::Battle,
+        }
+    }
+}
+
+/// The state of the chat window.
+#[derive(Resource, Debug, Default, Clone, PartialEq, Eq)]
+pub struct Chat {
+    pub tab: ChatTab,
+    /// The log is this many lines up from its newest line.
+    pub scroll: usize,
+    pub input: String,
+}
+
+/// The command table of the installed game.
+#[derive(Resource)]
+pub struct SlashTable(pub CommandSurface);
+
+#[derive(Component)]
+pub struct ChatWindow;
+
+/// A row of the log. Row 0 is at the bottom.
+#[derive(Component)]
+pub struct ChatRow(usize);
+
+#[derive(Component)]
+pub struct ChatInputBox;
+
+#[derive(Component)]
+pub struct ChatInputText;
+
+pub fn spawn_chat_window(mut commands: Commands) {
+    let home = Vec2::new(WINDOW_EDGE_GAP_PX, -(WINDOW_HEIGHT_PX + WINDOW_EDGE_GAP_PX));
+    commands
+        .spawn((
+            ChatWindow,
+            UiBlock,
+            Movable::at(home),
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(0.0),
+                top: Val::Percent(PERCENT_FULL),
+                margin: UiRect {
+                    left: Val::Px(home.x),
+                    top: Val::Px(home.y),
+                    ..default()
+                },
+                width: Val::Px(WINDOW_WIDTH_PX),
+                height: Val::Px(WINDOW_HEIGHT_PX),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(WINDOW_GAP_PX),
+                padding: UiRect::all(Val::Px(WINDOW_PAD_PX)),
+                border: UiRect::all(Val::Px(WINDOW_BORDER_PX)),
+                border_radius: BorderRadius::all(Val::Px(WINDOW_RADIUS_PX)),
+                ..default()
+            },
+            BackgroundColor(palette::PANEL),
+            BorderColor::all(palette::EDGE),
+        ))
+        .with_children(|window| {
+            window
+                .spawn((
+                    Node {
+                        column_gap: Val::Px(TAB_GAP_PX),
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                ))
+                .with_children(|tabs| {
+                    for tab in ChatTab::EACH {
+                        tabs.spawn((
+                            tab,
+                            Node {
+                                padding: UiRect::axes(Val::Px(TAB_PAD_X_PX), Val::Px(TAB_PAD_Y_PX)),
+                                border_radius: BorderRadius::all(Val::Px(TAB_RADIUS_PX)),
+                                ..default()
+                            },
+                            BackgroundColor(TAB_IDLE),
+                        ))
+                        .with_children(|button| {
+                            button.spawn((
+                                Text::new(tab.label()),
+                                text_font(TAB_FONT_PX),
+                                TextColor(palette::TEXT),
+                                Pickable::IGNORE,
+                            ));
+                        });
+                    }
+                });
+            window
+                .spawn((
+                    Node {
+                        flex_grow: 1.0,
+                        flex_basis: Val::Px(0.0),
+                        min_height: Val::Px(0.0),
+                        flex_direction: FlexDirection::ColumnReverse,
+                        row_gap: Val::Px(LINE_GAP_PX),
+                        overflow: Overflow::clip(),
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                ))
+                .with_children(|log| {
+                    for row in 0..LOG_ROWS {
+                        log.spawn((
+                            ChatRow(row),
+                            Text::new(""),
+                            text_font(LINE_FONT_PX),
+                            TextColor(palette::TEXT),
+                            Node {
+                                flex_shrink: 0.0,
+                                ..default()
+                            },
+                            Pickable::IGNORE,
+                        ));
+                    }
+                });
+            window
+                .spawn((
+                    ChatInputBox,
+                    Node {
+                        padding: UiRect::all(Val::Px(INPUT_PAD_PX)),
+                        border_radius: BorderRadius::all(Val::Px(INPUT_RADIUS_PX)),
+                        ..default()
+                    },
+                    BackgroundColor(palette::WELL),
+                ))
+                .with_children(|input| {
+                    input.spawn((
+                        ChatInputText,
+                        Text::new(HINT),
+                        text_font(LINE_FONT_PX),
+                        TextColor(palette::MUTED),
+                        Pickable::IGNORE,
+                    ));
+                });
+        });
+}
+
+fn echo(scene: &mut SceneState, channel: ChatChannel, sender: String, text: String) {
+    scene.push_local_toast(ChatLine {
+        spans: Vec::new(),
+        channel,
+        sender,
+        text,
+        server_ts: 0,
+        local_seq: 0,
+    });
+}
+
+/// The channel of a chat kind on the wire, for the line that the player sees at once.
+fn channel_of_kind(kind: u8) -> ChatChannel {
+    match kind {
+        0 => ChatChannel::Say,
+        1 => ChatChannel::Shout,
+        4 => ChatChannel::Party,
+        5 => ChatChannel::Linkshell,
+        0x1A => ChatChannel::Yell,
+        k if k == ffxi_proto::map::chat_kind::EMOTION => ChatChannel::Emote,
+        _ => ChatChannel::Other,
+    }
+}
+
+fn send(scene: &mut SceneState, cmd_tx: &CommandTx, command: AgentCommand) {
+    let own_name = || scene.snapshot.char_name.clone().unwrap_or_default();
+    match &command {
+        AgentCommand::Chat { kind, text } => {
+            let sender = own_name();
+            echo(scene, channel_of_kind(*kind), sender, text.clone());
+        }
+        AgentCommand::Tell { to, text } => {
+            echo(scene, ChatChannel::Tell, to.clone(), text.clone());
+        }
+        _ => {}
+    }
+    if let Err(err) = cmd_tx.0.try_send(command) {
+        scene.push_local_toast(system_chat_line(format!("The command was not sent: {err}")));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn submit(
+    line: &str,
+    scene: &mut SceneState,
+    cmd_tx: &CommandTx,
+    table: &SlashTable,
+    fishing: &FishingSpot,
+    target: &mut Target,
+    exit: &mut MessageWriter<AppExit>,
+) {
+    if !line.starts_with('/') {
+        send(
+            scene,
+            cmd_tx,
+            AgentCommand::Chat {
+                kind: CHAT_KIND_SAY,
+                text: line.to_string(),
+            },
+        );
+        return;
+    }
+    let snap = &scene.snapshot;
+    let battle_target = match snap.current_goal {
+        Some(ReactorGoal::Engaged { target_id, .. }) => Some(target_id),
+        _ => None,
+    };
+    let outcome = parse_slash(
+        line,
+        &table.0,
+        &snap.entities,
+        snap.self_pos.pos,
+        target.id,
+        snap.zone_id,
+        snap.self_char_id,
+        &snap.party,
+        fishing.0,
+        battle_target,
+        snap.self_pet_targid,
+    );
+    match outcome {
+        SlashOutcome::Command(command) => send(scene, cmd_tx, command),
+        SlashOutcome::Commands(commands) => {
+            for command in commands {
+                send(scene, cmd_tx, command);
+            }
+        }
+        SlashOutcome::SetTarget(id) => {
+            if target.id != id {
+                target.id = id;
+            }
+        }
+        SlashOutcome::SystemMessage(text) => scene.push_local_toast(system_chat_line(text)),
+        SlashOutcome::Quit => {
+            let _ = cmd_tx.0.try_send(AgentCommand::Disconnect);
+            exit.write_default();
+        }
+        _ => scene.push_local_toast(system_chat_line(
+            "Arkanum does not have that command yet.".to_string(),
+        )),
+    }
+}
+
+/// Opens the chat line, puts the typed keys in it, and sends the line.
+#[allow(clippy::too_many_arguments)]
+pub fn chat_input_system(
+    mut keys: MessageReader<KeyboardInput>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    under: Res<UnderPointer>,
+    input_boxes: Query<(), With<ChatInputBox>>,
+    table: Res<SlashTable>,
+    fishing: Res<FishingSpot>,
+    cmd_tx: Option<Res<CommandTx>>,
+    mut scene: ResMut<SceneState>,
+    mut target: ResMut<Target>,
+    mut chat: ResMut<Chat>,
+    mut focus: ResMut<TextFocus>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    if focus.closed_this_frame {
+        focus.closed_this_frame = false;
+    }
+    let clicked_box = buttons.just_released(MouseButton::Left)
+        && under.0.iter().any(|entity| input_boxes.contains(*entity));
+    if clicked_box && !focus.active {
+        focus.active = true;
+    }
+    for key in keys.read() {
+        if !key.state.is_pressed() {
+            continue;
+        }
+        if !focus.active {
+            // The key that opens the chat line is not a character of the line.
+            match &key.logical_key {
+                Key::Space | Key::Enter if !key.repeat => focus.active = true,
+                Key::Character(s) if s.as_str() == "/" && !key.repeat => {
+                    focus.active = true;
+                    chat.input.push('/');
+                }
+                _ => {}
+            }
+            continue;
+        }
+        match &key.logical_key {
+            Key::Escape => {
+                chat.input.clear();
+                *focus = TextFocus {
+                    active: false,
+                    closed_this_frame: true,
+                };
+            }
+            Key::Enter => {
+                let line = std::mem::take(&mut chat.input);
+                let line = line.trim();
+                if let (false, Some(cmd_tx)) = (line.is_empty(), cmd_tx.as_deref()) {
+                    submit(
+                        line,
+                        &mut scene,
+                        cmd_tx,
+                        &table,
+                        &fishing,
+                        &mut target,
+                        &mut exit,
+                    );
+                    chat.scroll = 0;
+                }
+                *focus = TextFocus {
+                    active: false,
+                    closed_this_frame: true,
+                };
+            }
+            Key::Backspace => {
+                chat.input.pop();
+            }
+            Key::Space => push_char(&mut chat.input, ' '),
+            Key::Character(s) => {
+                for c in s.chars().filter(|c| !c.is_control()) {
+                    push_char(&mut chat.input, c);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn push_char(input: &mut String, c: char) {
+    if input.chars().count() < INPUT_MAX_CHARS {
+        input.push(c);
+    }
+}
+
+/// The wheel moves the log, and a click on a tab selects it.
+pub fn chat_pointer_system(
+    pointer: Res<MousePointer>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    under: Res<UnderPointer>,
+    windows: Query<(), With<ChatWindow>>,
+    tabs: Query<&ChatTab>,
+    mut chat: ResMut<Chat>,
+) {
+    let on_window = under.0.iter().any(|entity| windows.contains(*entity));
+    if !on_window {
+        return;
+    }
+    if pointer.wheel > 0.0 {
+        chat.scroll = chat.scroll.saturating_add(WHEEL_LINES);
+    } else if pointer.wheel < 0.0 {
+        chat.scroll = chat.scroll.saturating_sub(WHEEL_LINES);
+    }
+    if buttons.just_released(MouseButton::Left) {
+        let clicked = under.0.iter().find_map(|entity| tabs.get(*entity).ok());
+        if let Some(tab) = clicked {
+            if chat.tab != *tab {
+                chat.tab = *tab;
+                chat.scroll = 0;
+            }
+        }
+    }
+}
+
+/// The line that row `row` shows, when the log has `count` lines and is `scroll` lines up.
+fn line_for_row(count: usize, scroll: usize, row: usize) -> Option<usize> {
+    count.checked_sub(1 + scroll + row)
+}
+
+#[allow(clippy::type_complexity)]
+pub fn update_chat_window(
+    scene: Res<SceneState>,
+    focus: Res<TextFocus>,
+    mut chat: ResMut<Chat>,
+    mut rows: Query<(&ChatRow, &mut Text, &mut TextColor), Without<ChatInputText>>,
+    mut input: Query<(&mut Text, &mut TextColor), With<ChatInputText>>,
+    mut tabs: Query<(&ChatTab, &mut BackgroundColor)>,
+) {
+    let tab = chat.tab;
+    let lines: Vec<&ChatLine> = rendered_chat(&scene)
+        .into_iter()
+        .filter(|line| tab.shows(line.channel))
+        .collect();
+    let last_scroll = lines.len().saturating_sub(1);
+    if chat.scroll > last_scroll {
+        chat.scroll = last_scroll;
+    }
+    for (row, mut text, mut colour) in &mut rows {
+        let line = line_for_row(lines.len(), chat.scroll, row.0).map(|at| lines[at]);
+        let (value, wanted) = match line {
+            Some(line) => (
+                format_chat_line(line.channel, &line.sender, &line.text),
+                channel_color(line.channel),
+            ),
+            None => (String::new(), palette::TEXT),
+        };
+        if text.0 != value {
+            text.0 = value;
+        }
+        if colour.0 != wanted {
+            colour.0 = wanted;
+        }
+    }
+    if let Ok((mut text, mut colour)) = input.single_mut() {
+        let (value, wanted) = if focus.active {
+            (format!("{}{CARET}", chat.input), palette::TEXT)
+        } else {
+            (HINT.to_string(), palette::MUTED)
+        };
+        if text.0 != value {
+            text.0 = value;
+        }
+        if colour.0 != wanted {
+            colour.0 = wanted;
+        }
+    }
+    for (button, mut background) in &mut tabs {
+        let wanted = if *button == tab { TAB_ACTIVE } else { TAB_IDLE };
+        if background.0 != wanted {
+            background.0 = wanted;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bottom_row_shows_the_newest_line_and_scroll_moves_up() {
+        assert_eq!(line_for_row(10, 0, 0), Some(9));
+        assert_eq!(line_for_row(10, 0, 9), Some(0));
+        assert_eq!(line_for_row(10, 0, 10), None);
+        assert_eq!(line_for_row(10, 3, 0), Some(6));
+        assert_eq!(line_for_row(0, 0, 0), None);
+    }
+
+    #[test]
+    fn each_tab_shows_its_channels() {
+        assert!(ChatTab::General.shows(ChatChannel::Say));
+        assert!(!ChatTab::General.shows(ChatChannel::Battle));
+        assert!(ChatTab::Battle.shows(ChatChannel::Battle));
+        assert!(!ChatTab::Battle.shows(ChatChannel::Tell));
+        assert!(ChatTab::All.shows(ChatChannel::Battle));
+        assert!(!ChatTab::All.shows(ChatChannel::Debug));
+    }
+}

@@ -57,18 +57,45 @@ fn window_of(
         .find(|e| blocks.contains(*e))
 }
 
+/// Each entity under the pointer, with each of its ancestors.
+#[derive(Resource, Debug, Default, Clone, PartialEq, Eq)]
+pub struct UnderPointer(pub Vec<Entity>);
+
+/// A text box has the keyboard. Each key goes to the text box and to nothing else.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct TextFocus {
+    pub active: bool,
+    /// The text box closed on this frame. The key that closed it does nothing else.
+    pub closed_this_frame: bool,
+}
+
+impl TextFocus {
+    /// The keyboard is free for the world on this frame.
+    pub fn world_has_keys(&self) -> bool {
+        !self.active && !self.closed_this_frame
+    }
+}
+
 pub fn pointer_on_ui_system(
     hover_map: Res<HoverMap>,
     parents: Query<&ChildOf>,
     blocks: Query<(), With<UiBlock>>,
     mut on_ui: ResMut<PointerOnUi>,
+    mut under: ResMut<UnderPointer>,
 ) {
-    let now = hover_map.get(&PointerId::Mouse).is_some_and(|hits| {
-        hits.keys()
-            .any(|entity| window_of(*entity, &parents, &blocks).is_some())
-    });
+    let mut chain = Vec::new();
+    if let Some(hits) = hover_map.get(&PointerId::Mouse) {
+        for entity in hits.keys() {
+            chain.push(*entity);
+            chain.extend(parents.iter_ancestors(*entity));
+        }
+    }
+    let now = chain.iter().any(|e| blocks.contains(*e));
     if on_ui.0 != now {
         on_ui.0 = now;
+    }
+    if under.0 != chain {
+        under.0 = chain;
     }
 }
 
@@ -132,6 +159,8 @@ pub struct UiPlugin;
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PointerOnUi>()
+            .init_resource::<UnderPointer>()
+            .init_resource::<TextFocus>()
             .init_resource::<HudDragCapture>()
             .add_systems(
                 Update,

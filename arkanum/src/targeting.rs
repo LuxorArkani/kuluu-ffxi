@@ -17,7 +17,7 @@ use kuluu_session::state::{ActionKind, AgentCommand};
 use kuluu_snapshot::{Entity, EntityKind, ReactorGoal, SceneSnapshot};
 
 use crate::movement::heading_to_forward;
-use crate::ui::PointerOnUi;
+use crate::ui::{PointerOnUi, TextFocus};
 
 /// Tab does not select an entity that is farther than this.
 const TAB_RANGE_YALMS: f32 = 50.0;
@@ -212,9 +212,10 @@ pub fn tab_system(
     keys: Res<ButtonInput<KeyCode>>,
     scene: Res<SceneState>,
     chase: Option<Res<ChaseCamera>>,
+    focus: Res<TextFocus>,
     mut target: ResMut<Target>,
 ) {
-    if !keys.just_pressed(KeyCode::Tab) {
+    if !focus.world_has_keys() || !keys.just_pressed(KeyCode::Tab) {
         return;
     }
     let Some(chase) = chase else {
@@ -235,9 +236,10 @@ pub fn escape_system(
     keys: Res<ButtonInput<KeyCode>>,
     scene: Res<SceneState>,
     cmd_tx: Option<Res<CommandTx>>,
+    focus: Res<TextFocus>,
     mut target: ResMut<Target>,
 ) {
-    if !keys.just_pressed(KeyCode::Escape) {
+    if !focus.world_has_keys() || !keys.just_pressed(KeyCode::Escape) {
         return;
     }
     let snap = &scene.snapshot;
