@@ -223,7 +223,7 @@ pub fn spawn_action_bar(mut commands: Commands) {
     commands
         .spawn((
             UiBlock,
-            Movable::at(home),
+            Movable::at("bar", home),
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Percent(HALF_PERCENT),
@@ -346,7 +346,7 @@ pub fn spawn_picker(mut commands: Commands) {
         .spawn((
             PickerWindow,
             UiBlock,
-            Movable::at(home),
+            Movable::at("picker", home),
             Node {
                 display: Display::None,
                 position_type: PositionType::Absolute,

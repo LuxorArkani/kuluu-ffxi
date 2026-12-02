@@ -240,7 +240,7 @@ pub fn spawn_shop(mut commands: Commands) {
         .spawn((
             ShopWindow,
             UiBlock,
-            Movable::at(home),
+            Movable::at("shop", home),
             Node {
                 display: Display::None,
                 position_type: PositionType::Absolute,

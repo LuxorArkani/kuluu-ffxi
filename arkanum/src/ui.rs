@@ -3,10 +3,14 @@
 //! A click on a window is never a click on the world behind it, and a window
 //! moves when the player drags it. The rules are in `INTERACTION-RULES.md`.
 
+use std::collections::HashMap;
+
 use bevy::picking::events::{PointerDrag, PointerDragStart};
 use bevy::picking::hover::HoverMap;
 use bevy::picking::pointer::{PointerButton, PointerId};
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
+use kuluu_render::graphics_settings::GraphicsSettings;
 use kuluu_render::mouse::HudDragCapture;
 
 pub mod palette {
@@ -33,6 +37,8 @@ pub struct UiBlock;
 /// A window that the player can drag. The offset is from the place the window had at the start.
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub struct Movable {
+    /// The name of the window in the file of saved places.
+    pub key: &'static str,
     /// The margin of the window with no offset.
     pub home: Vec2,
     pub offset: Vec2,
@@ -40,8 +46,130 @@ pub struct Movable {
 }
 
 impl Movable {
-    pub fn at(home: Vec2) -> Self {
-        Self { home, ..default() }
+    pub fn at(key: &'static str, home: Vec2) -> Self {
+        Self {
+            key,
+            home,
+            ..default()
+        }
+    }
+}
+
+const PLACES_FILE: &str = "arkanum-windows.txt";
+/// The interface is not smaller than this fraction of its size on a screen of 1080 lines.
+const MIN_UI_SCALE: f32 = 0.75;
+const BASE_SCREEN: Vec2 = Vec2::new(1920.0, 1080.0);
+
+/// The place of each window that the player moved. The program saves the places and uses them at
+/// the next start.
+#[derive(Resource, Debug, Default, Clone, PartialEq)]
+pub struct Places {
+    offsets: HashMap<String, Vec2>,
+    unsaved: bool,
+}
+
+/// One line for each window: the name, then the two parts of the offset.
+fn parse_places(text: &str) -> HashMap<String, Vec2> {
+    text.lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let key = parts.next()?;
+            let x = parts.next()?.parse::<f32>().ok()?;
+            let y = parts.next()?.parse::<f32>().ok()?;
+            (x.is_finite() && y.is_finite()).then(|| (key.to_string(), Vec2::new(x, y)))
+        })
+        .collect()
+}
+
+fn format_places(offsets: &HashMap<String, Vec2>) -> String {
+    let mut lines: Vec<String> = offsets
+        .iter()
+        .map(|(key, at)| format!("{key} {} {}\n", at.x, at.y))
+        .collect();
+    lines.sort();
+    lines.concat()
+}
+
+fn places_path() -> Option<std::path::PathBuf> {
+    kuluu_session::config_dir::config_file(PLACES_FILE).ok()
+}
+
+impl Places {
+    fn load() -> Self {
+        let text = places_path()
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .unwrap_or_default();
+        Self {
+            offsets: parse_places(&text),
+            unsaved: false,
+        }
+    }
+}
+
+/// The offset of a window is not larger than one half of the screen, so that a saved place from a
+/// large screen does not put the window off a small screen.
+fn offset_on_screen(offset: Vec2, screen: Vec2) -> Vec2 {
+    let limit = screen / 2.0;
+    offset.clamp(-limit, limit)
+}
+
+fn place(movable: &Movable, node: &mut Node) {
+    node.margin.left = Val::Px(movable.home.x + movable.offset.x);
+    node.margin.top = Val::Px(movable.home.y + movable.offset.y);
+}
+
+/// A new window goes to its saved place.
+pub fn restore_places_system(
+    places: Res<Places>,
+    ui_scale: Res<UiScale>,
+    window: Query<&Window, With<PrimaryWindow>>,
+    mut windows: Query<(&mut Movable, &mut Node), Added<Movable>>,
+) {
+    let Ok(window) = window.single() else {
+        return;
+    };
+    let screen = Vec2::new(window.width(), window.height()) / ui_scale.0.max(f32::EPSILON);
+    for (mut movable, mut node) in &mut windows {
+        if let Some(saved) = places.offsets.get(movable.key) {
+            movable.offset = offset_on_screen(*saved, screen);
+            place(&movable, &mut node);
+        }
+    }
+}
+
+/// The places go to the file when the drag is done.
+pub fn save_places_system(buttons: Res<ButtonInput<MouseButton>>, mut places: ResMut<Places>) {
+    if !places.unsaved || buttons.pressed(MouseButton::Left) {
+        return;
+    }
+    places.unsaved = false;
+    let Some(path) = places_path() else {
+        return;
+    };
+    if let Some(folder) = path.parent() {
+        let _ = std::fs::create_dir_all(folder);
+    }
+    if let Err(error) = std::fs::write(&path, format_places(&places.offsets)) {
+        tracing::warn!(%error, "the window places were not saved");
+    }
+}
+
+/// The engine makes the interface smaller with the window. This system stops that at a size that
+/// the player can read.
+pub fn scale_floor_system(
+    window: Query<&Window, With<PrimaryWindow>>,
+    mut settings: ResMut<GraphicsSettings>,
+) {
+    let Ok(window) = window.single() else {
+        return;
+    };
+    let fit = (Vec2::new(window.width(), window.height()) / BASE_SCREEN).min_element();
+    if fit <= 0.0 {
+        return;
+    }
+    let wanted = (MIN_UI_SCALE / fit).max(1.0);
+    if (settings.ui_scale - wanted).abs() > 0.001 {
+        settings.ui_scale = wanted;
     }
 }
 
@@ -123,6 +251,7 @@ pub fn move_window_system(
     parents: Query<&ChildOf>,
     blocks: Query<(), With<UiBlock>>,
     mut windows: Query<(&mut Movable, &mut Node)>,
+    mut places: ResMut<Places>,
     ui_scale: Res<UiScale>,
 ) {
     let scale = ui_scale.0.max(f32::EPSILON);
@@ -150,8 +279,9 @@ pub fn move_window_system(
         let offset = movable.drag_origin + drag.distance / scale;
         if movable.offset != offset {
             movable.offset = offset;
-            node.margin.left = Val::Px(movable.home.x + offset.x);
-            node.margin.top = Val::Px(movable.home.y + offset.y);
+            place(&movable, &mut node);
+            places.offsets.insert(movable.key.to_string(), offset);
+            places.unsaved = true;
         }
     }
 }
@@ -164,14 +294,47 @@ impl Plugin for UiPlugin {
             .init_resource::<UnderPointer>()
             .init_resource::<TextFocus>()
             .init_resource::<HudDragCapture>()
+            .insert_resource(Places::load())
             .add_systems(
                 Update,
                 (
                     pointer_on_ui_system,
+                    restore_places_system,
                     move_window_system,
+                    save_places_system,
                     drag_capture_system,
+                    scale_floor_system,
                 )
                     .chain(),
             );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_saved_places_are_the_same_after_the_file() {
+        let mut offsets = HashMap::new();
+        offsets.insert("bag".to_string(), Vec2::new(120.5, -40.0));
+        offsets.insert("chat".to_string(), Vec2::new(0.0, 12.0));
+        let text = format_places(&offsets);
+        assert_eq!(parse_places(&text), offsets);
+        // A line that is not a place is ignored.
+        assert!(parse_places("bag one two\nmap 4\n").is_empty());
+    }
+
+    #[test]
+    fn a_saved_place_stays_on_a_small_screen() {
+        let screen = Vec2::new(1000.0, 600.0);
+        assert_eq!(
+            offset_on_screen(Vec2::new(900.0, -700.0), screen),
+            Vec2::new(500.0, -300.0)
+        );
+        assert_eq!(
+            offset_on_screen(Vec2::new(10.0, 20.0), screen),
+            Vec2::new(10.0, 20.0)
+        );
     }
 }

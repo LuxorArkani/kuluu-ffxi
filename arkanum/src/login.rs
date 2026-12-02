@@ -129,6 +129,15 @@ pub struct Login {
     choice: Option<tokio::sync::mpsc::Sender<u32>>,
 }
 
+/// The line for the player when the server refuses the sign-in.
+fn sign_in_failure(reason: &str) -> String {
+    if reason.contains("invalid username or password") {
+        "The account name or the password is not correct.".to_string()
+    } else {
+        format!("The sign-in did not work: {reason}")
+    }
+}
+
 fn saved_path() -> Option<std::path::PathBuf> {
     kuluu_session::config_dir::config_file(SAVED_FILE).ok()
 }
@@ -230,7 +239,7 @@ async fn sign_in(
     let session_auth = match auth.login(&account, &password).await {
         Ok(session_auth) => session_auth,
         Err(err) => {
-            let _ = replies.send(Reply::Failed(format!("The sign-in did not work: {err}")));
+            let _ = replies.send(Reply::Failed(sign_in_failure(&err.to_string())));
             return;
         }
     };

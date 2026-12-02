@@ -32,7 +32,7 @@ const WINDOW_PAD_PX: f32 = 10.0;
 const WINDOW_GAP_PX: f32 = 8.0;
 const WINDOW_BORDER_PX: f32 = 1.0;
 const WINDOW_RADIUS_PX: f32 = 6.0;
-const WINDOW_HOME: Vec2 = Vec2::new(-40.0, -270.0);
+const WINDOW_HOME: Vec2 = Vec2::new(-40.0, -200.0);
 const HALF_PERCENT: f32 = 50.0;
 const TITLE_FONT_PX: f32 = 15.0;
 const TEXT_FONT_PX: f32 = 13.0;
@@ -212,7 +212,7 @@ pub fn spawn_bag(mut commands: Commands) {
         .spawn((
             BagWindow,
             UiBlock,
-            Movable::at(WINDOW_HOME),
+            Movable::at("bag", WINDOW_HOME),
             Node {
                 display: Display::None,
                 position_type: PositionType::Absolute,

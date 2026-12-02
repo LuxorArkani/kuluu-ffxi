@@ -157,7 +157,7 @@ pub fn spawn_map(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         .spawn((
             MapWindow,
             UiBlock,
-            Movable::at(home),
+            Movable::at("map", home),
             Node {
                 display: Display::None,
                 position_type: PositionType::Absolute,
@@ -278,7 +278,37 @@ pub fn map_input_system(
 /// The name of the area for the player.
 fn area_name(zone: Option<u16>) -> String {
     zone.and_then(kuluu_nav::zone_name)
-        .map_or_else(|| UNKNOWN_AREA.to_string(), |name| name.replace('_', " "))
+        .map_or_else(|| UNKNOWN_AREA.to_string(), readable_name)
+}
+
+/// The names that have an apostrophe at the end of a word.
+const POSSESSIVES: [(&str, &str); 4] = [
+    ("Carpenters ", "Carpenters' "),
+    ("Sealions ", "Sealion's "),
+    ("Dragons ", "Dragon's "),
+    ("Crawlers ", "Crawlers' "),
+];
+
+/// The names of the engine have no apostrophe and no space. A lower-case letter before a capital
+/// letter in one word is where the apostrophe goes, as in "San d'Oria" and "Pso'Xja".
+fn readable_name(name: &str) -> String {
+    let mut out = String::with_capacity(name.len() + 2);
+    let mut last = ' ';
+    for letter in name.chars() {
+        if letter == '_' {
+            out.push(' ');
+        } else {
+            if last.is_lowercase() && letter.is_uppercase() {
+                out.push('\'');
+            }
+            out.push(letter);
+        }
+        last = letter;
+    }
+    for (plain, owned) in POSSESSIVES {
+        out = out.replace(plain, owned);
+    }
+    out
 }
 
 fn grid_label(column: char, row: u8) -> String {
@@ -438,8 +468,10 @@ mod tests {
     fn the_area_has_a_name_for_the_player() {
         assert_eq!(area_name(None), UNKNOWN_AREA);
         let name = area_name(Some(230));
-        assert!(name.contains("San d"), "{name}");
-        assert!(!name.contains('_'), "{name}");
+        assert_eq!(name, "Southern San d'Oria");
+        assert_eq!(readable_name("PsoXja"), "Pso'Xja");
+        assert_eq!(readable_name("Crawlers_Nest_[S]"), "Crawlers' Nest [S]");
+        assert_eq!(readable_name("West_Ronfaure"), "West Ronfaure");
         assert_eq!(grid_label('H', 9), "(H-9)");
     }
 }

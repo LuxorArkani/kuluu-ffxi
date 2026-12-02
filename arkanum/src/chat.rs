@@ -113,7 +113,7 @@ pub fn spawn_chat_window(mut commands: Commands) {
         .spawn((
             ChatWindow,
             UiBlock,
-            Movable::at(home),
+            Movable::at("chat", home),
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(0.0),

@@ -113,7 +113,7 @@ pub fn spawn_frames(mut commands: Commands) {
     commands
         .spawn((
             UiBlock,
-            Movable::at(home),
+            Movable::at("party", home),
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(0.0),

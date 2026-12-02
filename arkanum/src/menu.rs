@@ -35,12 +35,19 @@ const TITLE: &str = "Arkanum";
 const LEAVE_NOTE: &str =
     "Log out is the safe way. After Leave now, your character stays in the world for a short time.";
 const LOST_LINE: &str = "The connection to the server ended.";
+/// The server gives the count again each 5 seconds. A count that is older than this is not in
+/// progress: the server stopped the logout and did not tell the program.
+const COUNT_STALE_SECS: f64 = 8.0;
 
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct GameMenu {
     pub open: bool,
     /// The player asked to leave. The program closes when the session ends.
     leaving: bool,
+    /// The player stopped the logout. The count of the session can stay after that.
+    stopped: bool,
+    /// The count of the session did not change for too long.
+    stale: bool,
 }
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,7 +115,9 @@ fn view(menu: &GameMenu, snap: &SceneSnapshot) -> View {
         return View::Lost;
     }
     match snap.logout_countdown {
-        Some(count) => View::LoggingOut(count.seconds_remaining),
+        Some(count) if !menu.stopped && !menu.stale => View::LoggingOut(count.seconds_remaining),
+        Some(_) if menu.open => View::Choices,
+        Some(_) => View::Closed,
         None if menu.open => View::Choices,
         None => View::Closed,
     }
@@ -126,7 +135,7 @@ pub fn spawn_menu(mut commands: Commands) {
         .spawn((
             MenuWindow,
             UiBlock,
-            Movable::at(home),
+            Movable::at("menu", home),
             Node {
                 display: Display::None,
                 position_type: PositionType::Absolute,
@@ -209,13 +218,14 @@ pub fn menu_input_system(
     cmd_tx: Option<Res<CommandTx>>,
     buttons: Query<&MenuButton>,
     login: Res<crate::login::Login>,
+    time: Res<Time<Real>>,
+    mut last_count: Local<(Option<u16>, f64)>,
     mut menu: ResMut<GameMenu>,
     mut focus: ResMut<TextFocus>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let snap = &scene.snapshot;
-    // The program has no login screen, so the end of a session that the player asked for is the
-    // end of the program.
+    // A new copy of the program starts at the login screen, and this copy stops.
     if menu.leaving && snap.stage == Stage::Disconnected {
         crate::login::restart_at_login(&login.server);
         exit.write_default();
@@ -226,6 +236,20 @@ pub fn menu_input_system(
             let _ = cmd_tx.0.try_send(command);
         }
     };
+    let count = snap.logout_countdown.map(|count| count.seconds_remaining);
+    let at = time.elapsed_secs_f64();
+    if last_count.0 != count {
+        *last_count = (count, at);
+        if menu.stale {
+            menu.stale = false;
+        }
+        if count.is_none() && menu.stopped {
+            menu.stopped = false;
+        }
+    } else if count.is_some() && !menu.stale && at - last_count.1 > COUNT_STALE_SECS {
+        menu.stale = true;
+        menu.leaving = false;
+    }
     let now = view(&menu, snap);
     if focus.world_has_keys() {
         if keys.just_pressed(KeyCode::F10) {
@@ -249,12 +273,14 @@ pub fn menu_input_system(
         Some(MenuButton::Resume) => menu.open = false,
         Some(MenuButton::LogOut) => {
             menu.leaving = true;
+            menu.stopped = false;
             send(AgentCommand::ReqLogout {
                 kind: ReqLogoutKind::LogoutOn,
             });
         }
         Some(MenuButton::StopLogOut) => {
             menu.leaving = false;
+            menu.stopped = true;
             menu.open = false;
             send(AgentCommand::ReqLogout {
                 kind: ReqLogoutKind::LogoutOff,
@@ -326,7 +352,7 @@ mod tests {
         assert_eq!(view(&closed, &snap), View::Closed);
         let open = GameMenu {
             open: true,
-            leaving: false,
+            ..default()
         };
         assert_eq!(view(&open, &snap), View::Choices);
         snap.logout_countdown = Some(LogoutCountdown {
@@ -337,6 +363,18 @@ mod tests {
         assert_eq!(view(&closed, &snap), View::LoggingOut(25));
         assert!(View::LoggingOut(25).shows(MenuButton::StopLogOut));
         assert!(!View::LoggingOut(25).shows(MenuButton::LogOut));
+        // The count goes when the player stops the logout, and when the server stops it.
+        let stopped = GameMenu {
+            stopped: true,
+            ..default()
+        };
+        assert_eq!(view(&stopped, &snap), View::Closed);
+        let stale = GameMenu {
+            open: true,
+            stale: true,
+            ..default()
+        };
+        assert_eq!(view(&stale, &snap), View::Choices);
         snap.stage = Stage::Disconnected;
         assert_eq!(view(&closed, &snap), View::Lost);
         assert!(View::Lost.shows(MenuButton::LeaveNow));

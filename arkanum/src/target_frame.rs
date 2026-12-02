@@ -53,7 +53,7 @@ pub fn spawn_target_frame(mut commands: Commands) {
         .spawn((
             TargetFrame,
             UiBlock,
-            Movable::at(home),
+            Movable::at("target", home),
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Percent(HALF_PERCENT),
