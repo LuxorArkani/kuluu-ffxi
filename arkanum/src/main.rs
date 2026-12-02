@@ -6,6 +6,7 @@
 
 mod action_bar;
 mod chat;
+mod dialogue;
 mod frames;
 mod movement;
 mod target_frame;
@@ -257,7 +258,8 @@ fn main() -> Result<()> {
         .init_resource::<targeting::Notice>()
         .init_resource::<kuluu_render::hud::action_bar::ActionBar>()
         .init_resource::<action_bar::Picker>()
-        .init_resource::<frames::FrameMembers>();
+        .init_resource::<frames::FrameMembers>()
+        .init_resource::<dialogue::Dialogue>();
     kuluu::view_native::action_bar::register_store(&mut app);
 
     app.add_systems(
@@ -273,6 +275,7 @@ fn main() -> Result<()> {
             action_bar::spawn_action_bar,
             action_bar::spawn_picker,
             frames::spawn_frames,
+            dialogue::spawn_dialogue,
         ),
     );
     app.add_systems(
@@ -285,6 +288,8 @@ fn main() -> Result<()> {
     app.add_systems(
         Update,
         (
+            dialogue::dialogue_input_system,
+            dialogue::update_dialogue,
             action_bar::picker_input_system,
             action_bar::bar_input_system,
             action_bar::update_action_bar,

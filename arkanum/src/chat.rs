@@ -354,6 +354,8 @@ pub fn chat_input_system(
     if clicked_box && !focus.active {
         focus.active = true;
     }
+    // In a conversation, Space and Enter go to the next line. They do not open the chat line.
+    let in_conversation = commander.scene.snapshot.dialog.is_some();
     for key in keys.read() {
         if !key.state.is_pressed() {
             continue;
@@ -361,8 +363,8 @@ pub fn chat_input_system(
         if !focus.active {
             // The key that opens the chat line is not a character of the line.
             match &key.logical_key {
-                Key::Space | Key::Enter if !key.repeat => focus.active = true,
-                Key::Character(s) if s.as_str() == "/" && !key.repeat => {
+                Key::Space | Key::Enter if !key.repeat && !in_conversation => focus.active = true,
+                Key::Character(s) if s.as_str() == "/" && !key.repeat && !in_conversation => {
                     focus.active = true;
                     chat.input.push('/');
                 }

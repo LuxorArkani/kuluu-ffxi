@@ -116,7 +116,7 @@ pub fn move_self_system(
     let dt = time.delta_secs();
 
     // The keys go to the text box while the player types. The mouse run does not stop.
-    let (forward, sideways) = if focus.active {
+    let (forward, sideways) = if !focus.world_has_keys() {
         move_axes(&ButtonInput::default(), &pointer)
     } else {
         move_axes(&keys, &pointer)
