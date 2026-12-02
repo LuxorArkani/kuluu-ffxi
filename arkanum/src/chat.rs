@@ -81,10 +81,63 @@ impl ChatTab {
     }
 }
 
+/// The channel that a line with no command goes to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SendTo {
+    #[default]
+    Say,
+    Party,
+    Linkshell,
+    Shout,
+}
+
+impl SendTo {
+    fn label(self) -> &'static str {
+        match self {
+            SendTo::Say => "Say",
+            SendTo::Party => "Party",
+            SendTo::Linkshell => "Linkshell",
+            SendTo::Shout => "Shout",
+        }
+    }
+
+    fn next(self) -> Self {
+        match self {
+            SendTo::Say => SendTo::Party,
+            SendTo::Party => SendTo::Linkshell,
+            SendTo::Linkshell => SendTo::Shout,
+            SendTo::Shout => SendTo::Say,
+        }
+    }
+
+    fn channel(self) -> ChatChannel {
+        match self {
+            SendTo::Say => ChatChannel::Say,
+            SendTo::Party => ChatChannel::Party,
+            SendTo::Linkshell => ChatChannel::Linkshell,
+            SendTo::Shout => ChatChannel::Shout,
+        }
+    }
+
+    /// The line that the engine gets for the text of the player. A line that starts with a
+    /// slash is a command and does not go to a channel.
+    fn line(self, typed: &str) -> String {
+        let command = match self {
+            _ if typed.starts_with('/') => return typed.to_string(),
+            SendTo::Say => return typed.to_string(),
+            SendTo::Party => "party",
+            SendTo::Linkshell => "linkshell",
+            SendTo::Shout => "shout",
+        };
+        format!("/{command} {typed}")
+    }
+}
+
 /// The state of the chat window.
 #[derive(Resource, Debug, Default, Clone, PartialEq, Eq)]
 pub struct Chat {
     pub tab: ChatTab,
+    pub send_to: SendTo,
     /// The log is this many lines up from its newest line.
     pub scroll: usize,
     pub input: String,
@@ -103,6 +156,13 @@ pub struct ChatRow(usize);
 
 #[derive(Component)]
 pub struct ChatInputBox;
+
+/// The button that shows the channel of the chat line. A click goes to the next channel.
+#[derive(Component)]
+pub struct ChannelButton;
+
+#[derive(Component)]
+pub struct ChannelText;
 
 #[derive(Component)]
 pub struct ChatInputText;
@@ -195,22 +255,54 @@ pub fn spawn_chat_window(mut commands: Commands) {
                 });
             window
                 .spawn((
-                    ChatInputBox,
                     Node {
-                        padding: UiRect::all(Val::Px(INPUT_PAD_PX)),
-                        border_radius: BorderRadius::all(Val::Px(INPUT_RADIUS_PX)),
+                        column_gap: Val::Px(TAB_GAP_PX),
+                        align_items: AlignItems::Stretch,
                         ..default()
                     },
-                    BackgroundColor(palette::WELL),
+                    Pickable::IGNORE,
                 ))
-                .with_children(|input| {
-                    input.spawn((
-                        ChatInputText,
-                        Text::new(HINT),
-                        text_font(LINE_FONT_PX),
-                        TextColor(palette::MUTED),
-                        Pickable::IGNORE,
-                    ));
+                .with_children(|line| {
+                    line.spawn((
+                        ChannelButton,
+                        Node {
+                            padding: UiRect::axes(Val::Px(TAB_PAD_X_PX), Val::Px(INPUT_PAD_PX)),
+                            border_radius: BorderRadius::all(Val::Px(INPUT_RADIUS_PX)),
+                            flex_shrink: 0.0,
+                            ..default()
+                        },
+                        BackgroundColor(TAB_IDLE),
+                    ))
+                    .with_children(|button| {
+                        button.spawn((
+                            ChannelText,
+                            Text::new(SendTo::default().label()),
+                            text_font(LINE_FONT_PX),
+                            TextColor(palette::TEXT),
+                            Pickable::IGNORE,
+                        ));
+                    });
+                    line.spawn((
+                        ChatInputBox,
+                        Node {
+                            flex_grow: 1.0,
+                            flex_basis: Val::Px(0.0),
+                            padding: UiRect::all(Val::Px(INPUT_PAD_PX)),
+                            border_radius: BorderRadius::all(Val::Px(INPUT_RADIUS_PX)),
+                            overflow: Overflow::clip(),
+                            ..default()
+                        },
+                        BackgroundColor(palette::WELL),
+                    ))
+                    .with_children(|input| {
+                        input.spawn((
+                            ChatInputText,
+                            Text::new(HINT),
+                            text_font(LINE_FONT_PX),
+                            TextColor(palette::MUTED),
+                            Pickable::IGNORE,
+                        ));
+                    });
                 });
         });
 }
@@ -384,7 +476,7 @@ pub fn chat_input_system(
                 let line = std::mem::take(&mut chat.input);
                 let line = line.trim();
                 if !line.is_empty() {
-                    commander.run(line);
+                    commander.run(&chat.send_to.line(line));
                     chat.scroll = 0;
                 }
                 *focus = TextFocus {
@@ -419,6 +511,7 @@ pub fn chat_pointer_system(
     under: Res<UnderPointer>,
     windows: Query<(), With<ChatWindow>>,
     tabs: Query<&ChatTab>,
+    channel_buttons: Query<(), With<ChannelButton>>,
     mut chat: ResMut<Chat>,
 ) {
     let on_window = under.0.iter().any(|entity| windows.contains(*entity));
@@ -438,6 +531,13 @@ pub fn chat_pointer_system(
                 chat.scroll = 0;
             }
         }
+        if under
+            .0
+            .iter()
+            .any(|entity| channel_buttons.contains(*entity))
+        {
+            chat.send_to = chat.send_to.next();
+        }
     }
 }
 
@@ -451,10 +551,23 @@ pub fn update_chat_window(
     scene: Res<SceneState>,
     focus: Res<TextFocus>,
     mut chat: ResMut<Chat>,
-    mut rows: Query<(&ChatRow, &mut Text, &mut TextColor), Without<ChatInputText>>,
-    mut input: Query<(&mut Text, &mut TextColor), With<ChatInputText>>,
+    mut rows: Query<
+        (&ChatRow, &mut Text, &mut TextColor),
+        (Without<ChatInputText>, Without<ChannelText>),
+    >,
+    mut input: Query<(&mut Text, &mut TextColor), (With<ChatInputText>, Without<ChannelText>)>,
+    mut channel: Query<(&mut Text, &mut TextColor), With<ChannelText>>,
     mut tabs: Query<(&ChatTab, &mut BackgroundColor)>,
 ) {
+    if let Ok((mut text, mut colour)) = channel.single_mut() {
+        let (label, wanted) = (chat.send_to.label(), channel_color(chat.send_to.channel()));
+        if text.0 != label {
+            text.0 = label.to_string();
+        }
+        if colour.0 != wanted {
+            colour.0 = wanted;
+        }
+    }
     let tab = chat.tab;
     let lines: Vec<&ChatLine> = rendered_chat(&scene)
         .into_iter()
@@ -504,6 +617,22 @@ pub fn update_chat_window(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_goes_to_the_channel_and_a_command_does_not() {
+        assert_eq!(SendTo::Say.line("hello"), "hello");
+        assert_eq!(SendTo::Party.line("hello"), "/party hello");
+        assert_eq!(SendTo::Shout.line("/heal"), "/heal");
+        let mut channel = SendTo::Say;
+        for _ in 0..4 {
+            channel = channel.next();
+        }
+        assert_eq!(
+            channel,
+            SendTo::Say,
+            "the button comes back to the first channel"
+        );
+    }
 
     #[test]
     fn the_bottom_row_shows_the_newest_line_and_scroll_moves_up() {
