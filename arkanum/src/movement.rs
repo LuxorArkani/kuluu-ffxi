@@ -35,7 +35,7 @@ pub struct Mover {
     walker: Walker,
     /// The character, the zone and the load of the zone that the state belongs to.
     identity: Option<(Option<u32>, Option<u16>, Option<u32>, u64)>,
-    /// The heading that the mover sent to turn the character to its enemy.
+    /// The last heading that the mover sent. The snapshot can have an older heading.
     faced: Option<u8>,
 }
 
@@ -162,13 +162,12 @@ pub fn move_self_system(
     let to_enemy = heading_to_enemy(snap, from)
         .filter(|wanted| heading_gap(*wanted, current) > FACE_TOLERANCE_STEPS);
     let heading = if moving {
-        mover.faced = None;
         camera_relative_motion_heading(heading_for_yaw(chase.yaw), forward, sideways)
     } else {
         to_enemy.unwrap_or(current)
     };
     let turned = !moving && to_enemy.is_some();
-    if turned {
+    if moving || turned {
         mover.faced = Some(heading);
     }
     let (dx, dy) = if moving {
