@@ -14,6 +14,7 @@ use kuluu_render::{MousePointer, SceneState};
 use kuluu_session::state::AgentCommand;
 use kuluu_snapshot::{DialogState, SceneSnapshot};
 
+use crate::portrait::{spawn_portrait_camera, Portrait};
 use crate::ui::{palette, TextFocus, UiBlock, UnderPointer};
 
 const BOX_WIDTH_PX: f32 = 760.0;
@@ -41,6 +42,10 @@ const REPLY_PAD_Y_PX: f32 = 5.0;
 const REPLY_MIN_WIDTH_PX: f32 = 260.0;
 const REPLY_RADIUS_PX: f32 = 5.0;
 const REPLIES_RISE_PX: f32 = 10.0;
+const PORTRAIT_PX: f32 = 176.0;
+const PORTRAIT_RIGHT_PX: f32 = 14.0;
+const PORTRAIT_BOTTOM_PX: f32 = 12.0;
+const PORTRAIT_BORDER_PX: f32 = 2.0;
 const PERCENT_FULL: f32 = 100.0;
 const HALF_PERCENT: f32 = 50.0;
 /// The box shows not more replies than this.
@@ -96,7 +101,16 @@ pub struct ReplyButton(usize);
 #[derive(Component)]
 pub struct ReplyText(usize);
 
-pub fn spawn_dialogue(mut commands: Commands) {
+/// The part of the box that holds the replies.
+#[derive(Component)]
+pub struct ReplyStack;
+
+/// The frame of the portrait of the speaker.
+#[derive(Component)]
+pub struct PortraitFrame;
+
+pub fn spawn_dialogue(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+    let picture = spawn_portrait_camera(&mut commands, &mut images);
     commands
         .spawn((
             DialogueBox,
@@ -127,6 +141,36 @@ pub fn spawn_dialogue(mut commands: Commands) {
             GlobalZIndex(2),
         ))
         .with_children(|frame| {
+            frame
+                .spawn((
+                    PortraitFrame,
+                    Node {
+                        display: Display::None,
+                        position_type: PositionType::Absolute,
+                        right: Val::Px(PORTRAIT_RIGHT_PX),
+                        bottom: Val::Px(PORTRAIT_BOTTOM_PX),
+                        width: Val::Px(PORTRAIT_PX),
+                        height: Val::Px(PORTRAIT_PX),
+                        border: UiRect::all(Val::Px(PORTRAIT_BORDER_PX)),
+                        border_radius: BorderRadius::all(Val::Px(BOX_RADIUS_PX)),
+                        overflow: Overflow::clip(),
+                        ..default()
+                    },
+                    BackgroundColor(PLATE),
+                    BorderColor::all(palette::EDGE),
+                    Pickable::IGNORE,
+                ))
+                .with_children(|portrait| {
+                    portrait.spawn((
+                        ImageNode::new(picture),
+                        Node {
+                            width: Val::Percent(PERCENT_FULL),
+                            height: Val::Percent(PERCENT_FULL),
+                            ..default()
+                        },
+                        Pickable::IGNORE,
+                    ));
+                });
             frame
                 .spawn((
                     SpeakerPlate,
@@ -178,6 +222,7 @@ pub fn spawn_dialogue(mut commands: Commands) {
                 });
             frame
                 .spawn((
+                    ReplyStack,
                     Node {
                         position_type: PositionType::Absolute,
                         right: Val::Px(0.0),
@@ -425,6 +470,58 @@ fn shown(visible: bool) -> Display {
         Display::Flex
     } else {
         Display::None
+    }
+}
+
+/// Shows the portrait when the speaker has a model, and makes room for it in the box.
+#[allow(clippy::type_complexity)]
+pub fn update_portrait_layout(
+    portrait: Option<Res<Portrait>>,
+    mut frame: Query<
+        &mut Node,
+        (
+            With<DialogueBox>,
+            Without<PortraitFrame>,
+            Without<ReplyStack>,
+        ),
+    >,
+    mut picture: Query<
+        &mut Node,
+        (
+            With<PortraitFrame>,
+            Without<DialogueBox>,
+            Without<ReplyStack>,
+        ),
+    >,
+    mut stack: Query<
+        &mut Node,
+        (
+            With<ReplyStack>,
+            Without<DialogueBox>,
+            Without<PortraitFrame>,
+        ),
+    >,
+) {
+    let visible = portrait.is_some_and(|portrait| portrait.visible);
+    let room = if visible {
+        PORTRAIT_PX + PORTRAIT_RIGHT_PX
+    } else {
+        0.0
+    };
+    if let Ok(mut picture) = picture.single_mut() {
+        set_display(&mut picture, shown(visible));
+    }
+    if let Ok(mut frame) = frame.single_mut() {
+        let padding = Val::Px(BOX_PAD_X_PX + room);
+        if frame.padding.right != padding {
+            frame.padding.right = padding;
+        }
+    }
+    if let Ok(mut stack) = stack.single_mut() {
+        let right = Val::Px(room);
+        if stack.right != right {
+            stack.right = right;
+        }
     }
 }
 

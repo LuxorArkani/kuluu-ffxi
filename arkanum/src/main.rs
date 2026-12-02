@@ -9,6 +9,7 @@ mod chat;
 mod dialogue;
 mod frames;
 mod movement;
+mod portrait;
 mod target_frame;
 mod targeting;
 mod ui;
@@ -290,6 +291,9 @@ fn main() -> Result<()> {
         (
             dialogue::dialogue_input_system,
             dialogue::update_dialogue,
+            portrait::aim_portrait_system,
+            portrait::face_speaker_system,
+            dialogue::update_portrait_layout,
             action_bar::picker_input_system,
             action_bar::bar_input_system,
             action_bar::update_action_bar,
