@@ -13,6 +13,8 @@ pub mod palette {
     use bevy::prelude::Color;
 
     pub const PANEL: Color = Color::srgba(0.09, 0.10, 0.12, 0.88);
+    /// A window that the player reads lists in. The world does not show through it.
+    pub const WINDOW: Color = Color::srgba(0.09, 0.10, 0.12, 0.97);
     pub const EDGE: Color = Color::srgb(0.71, 0.64, 0.48);
     pub const TEXT: Color = Color::srgb(0.93, 0.92, 0.88);
     pub const MUTED: Color = Color::srgb(0.66, 0.67, 0.70);

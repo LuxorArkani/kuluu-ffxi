@@ -10,6 +10,7 @@ mod dialogue;
 mod frames;
 mod movement;
 mod portrait;
+mod shop;
 mod target_frame;
 mod targeting;
 mod ui;
@@ -260,7 +261,8 @@ fn main() -> Result<()> {
         .init_resource::<kuluu_render::hud::action_bar::ActionBar>()
         .init_resource::<action_bar::Picker>()
         .init_resource::<frames::FrameMembers>()
-        .init_resource::<dialogue::Dialogue>();
+        .init_resource::<dialogue::Dialogue>()
+        .init_resource::<shop::ShopUi>();
     kuluu::view_native::action_bar::register_store(&mut app);
 
     app.add_systems(
@@ -277,6 +279,7 @@ fn main() -> Result<()> {
             action_bar::spawn_picker,
             frames::spawn_frames,
             dialogue::spawn_dialogue,
+            shop::spawn_shop,
         ),
     );
     app.add_systems(
@@ -289,6 +292,8 @@ fn main() -> Result<()> {
     app.add_systems(
         Update,
         (
+            shop::shop_input_system,
+            shop::update_shop,
             dialogue::dialogue_input_system,
             dialogue::update_dialogue,
             portrait::aim_portrait_system,

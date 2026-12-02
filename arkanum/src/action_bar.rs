@@ -365,7 +365,7 @@ pub fn spawn_picker(mut commands: Commands) {
                 border_radius: BorderRadius::all(Val::Px(BAR_RADIUS_PX)),
                 ..default()
             },
-            BackgroundColor(palette::PANEL),
+            BackgroundColor(palette::WINDOW),
             BorderColor::all(palette::EDGE),
             GlobalZIndex(1),
         ))
