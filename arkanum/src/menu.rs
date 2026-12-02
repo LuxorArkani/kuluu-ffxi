@@ -208,6 +208,7 @@ pub fn menu_input_system(
     scene: Res<SceneState>,
     cmd_tx: Option<Res<CommandTx>>,
     buttons: Query<&MenuButton>,
+    login: Res<crate::login::Login>,
     mut menu: ResMut<GameMenu>,
     mut focus: ResMut<TextFocus>,
     mut exit: MessageWriter<AppExit>,
@@ -216,6 +217,7 @@ pub fn menu_input_system(
     // The program has no login screen, so the end of a session that the player asked for is the
     // end of the program.
     if menu.leaving && snap.stage == Stage::Disconnected {
+        crate::login::restart_at_login(&login.server);
         exit.write_default();
         return;
     }

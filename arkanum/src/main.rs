@@ -8,6 +8,7 @@ mod action_bar;
 mod chat;
 mod dialogue;
 mod frames;
+mod login;
 mod menu;
 mod movement;
 mod portrait;
@@ -27,33 +28,22 @@ use kuluu::view_native::walker::obstacles;
 use kuluu::view_native::{camera_collision, collision_bvh};
 use kuluu_render::camera::ChaseCamera;
 use kuluu_render::{MousePlugin, MousePointer, MouseScheme, ViewerCorePlugin};
-use kuluu_session::reactor::ReactorConfig;
-use kuluu_session::{
-    auth_client, lobby_client, session, spawn_session_with_reactor, SessionHandle,
-};
 
 const WINDOW_TITLE: &str = "Arkanum";
 const FIXED_HZ: f64 = 60.0;
-/// The length of the session key that the lobby takes.
-const KEY3_LEN: usize = 20;
 /// One step of the wheel changes the distance of the camera by this fraction.
 const WHEEL_ZOOM_STEP: f32 = 0.1;
 
+/// With no account, the program starts at the login screen. With the account, the password and
+/// the character, it signs in and enters the world with no click.
 #[derive(Debug, Parser)]
 #[command(name = "arkanum", about = "Arkanum: a mouse-first FFXI client.")]
 struct Args {
-    #[arg(long, default_value = "127.0.0.1")]
-    server: String,
-    user: String,
-    password: String,
-    character: String,
-}
-
-/// The session and the tokio runtime it runs on. The runtime lives as long as the program.
-struct Started {
-    runtime: tokio::runtime::Runtime,
-    handle: SessionHandle,
-    dat_root: Option<Arc<ffxi_dat::DatRoot>>,
+    #[arg(long)]
+    server: Option<String>,
+    user: Option<String>,
+    password: Option<String>,
+    character: Option<String>,
 }
 
 fn locate_game_files() -> Option<Arc<ffxi_dat::DatRoot>> {
@@ -68,77 +58,6 @@ fn locate_game_files() -> Option<Arc<ffxi_dat::DatRoot>> {
             None
         }
     }
-}
-
-/// Signs in, selects the character, and gives the configuration of the session.
-async fn sign_in(args: &Args, dat_root: Option<Arc<ffxi_dat::DatRoot>>) -> Result<session::Config> {
-    let auth_port = ffxi_proto::login::LOGIN_AUTH_PORT;
-    let data_port = ffxi_proto::login::LOGIN_DATA_PORT;
-    let view_port = ffxi_proto::login::LOGIN_VIEW_PORT;
-    let auth = auth_client::AuthClient::with_flavor_and_version(
-        args.server.clone(),
-        auth_port,
-        auth_client::AuthFlavor::Json,
-        None,
-    );
-    let lobby = lobby_client::LobbyClient::new(args.server.clone(), data_port, view_port);
-    let account = auth
-        .login(&args.user, &args.password)
-        .await
-        .map_err(|err| anyhow!("sign in: {err}"))?;
-    let handle = lobby
-        .open(&account)
-        .await
-        .map_err(|err| anyhow!("open the lobby: {err}"))?;
-    let slot = handle
-        .chars()
-        .iter()
-        .find(|c| c.name == args.character)
-        .cloned()
-        .ok_or_else(|| anyhow!("the account has no character named '{}'", args.character))?;
-    let mut key3 = [0u8; KEY3_LEN];
-    for (i, byte) in key3.iter_mut().enumerate() {
-        *byte = (i as u8).wrapping_mul(kuluu::launcher::KEY3_MUL) ^ kuluu::launcher::KEY3_XOR;
-    }
-    let handoff = handle
-        .select(slot.char_id, &slot.name, key3)
-        .await
-        .map_err(|err| anyhow!("select the character: {err}"))?;
-    Ok(session::Config {
-        server: args.server.clone(),
-        map_host_override: None,
-        auth_port,
-        data_port,
-        view_port,
-        user: args.user.clone(),
-        password: args.password.clone(),
-        char_selection: session::CharSelection::Id(slot.char_id),
-        initial_state: Some(session::InitialState {
-            auth: account,
-            handoff,
-        }),
-        playonline_session: None,
-        user_driven_events: true,
-        dat_root,
-    })
-}
-
-fn start(args: &Args) -> Result<Started> {
-    let dat_root = locate_game_files();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .map_err(|err| anyhow!("build the tokio runtime: {err}"))?;
-    let config = runtime.block_on(sign_in(args, dat_root.clone()))?;
-    let handle = {
-        let _guard = runtime.enter();
-        spawn_session_with_reactor(config, ReactorConfig::player())
-    };
-    Ok(Started {
-        runtime,
-        handle,
-        dat_root,
-    })
 }
 
 /// Each resource that gives a part of the engine the game files.
@@ -201,26 +120,19 @@ fn main() -> Result<()> {
         )
         .init();
     let args = Args::parse();
-    let Started {
-        runtime,
-        handle,
-        dat_root,
-    } = start(&args)?;
-    let SessionHandle {
-        state_rx,
-        cmd_tx,
-        event_tx,
-        entity_changes_rx,
-        session_task: _,
-        folder_task: _,
-    } = handle;
+    let dat_root = locate_game_files();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|err| anyhow!("build the tokio runtime: {err}"))?;
+    let login = login::Login::at_start(args.server, args.user, args.password, args.character);
 
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
             .set(WindowPlugin {
                 primary_window: Some(Window {
-                    title: format!("{WINDOW_TITLE} - {}", args.server),
+                    title: format!("{WINDOW_TITLE} - {}", login.server),
                     ..default()
                 }),
                 ..default()
@@ -231,7 +143,10 @@ fn main() -> Result<()> {
     app.insert_resource(chat::SlashTable(
         kuluu::view_native::command_surface::CommandSurface::from_dat_root(dat_root.as_deref()),
     ))
-    .init_resource::<chat::Chat>();
+    .init_resource::<chat::Chat>()
+    .insert_resource(login::GameFiles(dat_root.clone()))
+    .insert_resource(login::Runtime(runtime))
+    .insert_resource(login);
     insert_dat_roots(&mut app, dat_root);
     app.insert_resource(Time::<Fixed>::from_hz(FIXED_HZ))
         .insert_resource(MouseScheme::Direct)
@@ -242,14 +157,7 @@ fn main() -> Result<()> {
         .init_resource::<kuluu_render::hud::map_screen::MapMarkers>()
         .init_resource::<LocalPlayerPrediction>()
         .init_resource::<obstacles::ObstacleSet>()
-        .init_resource::<collision_bvh::ZoneCollisionBvh>()
-        .insert_resource(NativeSource::new(
-            runtime.handle(),
-            state_rx,
-            event_tx.subscribe(),
-            entity_changes_rx,
-        ))
-        .insert_resource(CommandTx(cmd_tx));
+        .init_resource::<collision_bvh::ZoneCollisionBvh>();
     kuluu_render::hud::menu::set_root_grouped(true);
     app.add_plugins((
         ViewerCorePlugin::<NativeSource>::default(),
@@ -283,12 +191,27 @@ fn main() -> Result<()> {
             dialogue::spawn_dialogue,
             shop::spawn_shop,
             menu::spawn_menu,
+            login::spawn_login,
+            login::start_alone_system,
         ),
     );
     app.add_systems(
         Update,
+        (
+            login::login_replies_system,
+            login::login_input_system,
+            login::update_login,
+        )
+            .chain()
+            .after(ui::pointer_on_ui_system),
+    );
+    // The systems of the game run only while the character is in the world.
+    let in_world = resource_exists::<CommandTx>;
+    app.add_systems(
+        Update,
         (frames::update_frames, frames::frame_click_system)
             .chain()
+            .run_if(in_world)
             .after(ui::pointer_on_ui_system)
             .before(targeting::click_system),
     );
@@ -311,6 +234,7 @@ fn main() -> Result<()> {
             action_bar::update_picker,
         )
             .chain()
+            .run_if(in_world)
             .after(chat::chat_input_system)
             .before(targeting::click_system),
     );
@@ -329,9 +253,13 @@ fn main() -> Result<()> {
             target_frame::update_notice,
             kuluu_render::hud::target_pointer::update_target_pointer,
         )
-            .chain(),
+            .chain()
+            .run_if(in_world),
     );
-    app.add_systems(Update, kuluu::view_native::input::sync_target_lock_system);
+    app.add_systems(
+        Update,
+        kuluu::view_native::input::sync_target_lock_system.run_if(in_world),
+    );
     app.add_systems(
         FixedUpdate,
         (
@@ -340,7 +268,8 @@ fn main() -> Result<()> {
             movement::move_self_system,
             apply_self_prediction_system,
         )
-            .chain(),
+            .chain()
+            .run_if(in_world),
     );
     app.add_systems(
         Update,
@@ -359,7 +288,5 @@ fn main() -> Result<()> {
     );
 
     app.run();
-    // The session tasks stop with the runtime.
-    drop(runtime);
     Ok(())
 }
