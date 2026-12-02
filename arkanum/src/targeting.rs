@@ -16,6 +16,7 @@ use kuluu_render::{MousePointer, SceneState, Target};
 use kuluu_session::state::{ActionKind, AgentCommand};
 use kuluu_snapshot::{Entity, EntityKind, ReactorGoal, SceneSnapshot};
 
+use crate::menu::GameMenu;
 use crate::movement::heading_to_forward;
 use crate::ui::{PointerOnUi, TextFocus};
 
@@ -231,13 +232,15 @@ pub fn tab_system(
     }
 }
 
-/// Escape stops the attack when the character fights. If not, it clears the target.
+/// Escape stops the attack when the character fights. If not, it clears the target. With no
+/// target, it opens the game menu.
 pub fn escape_system(
     keys: Res<ButtonInput<KeyCode>>,
     scene: Res<SceneState>,
     cmd_tx: Option<Res<CommandTx>>,
     focus: Res<TextFocus>,
     mut target: ResMut<Target>,
+    mut menu: ResMut<GameMenu>,
 ) {
     if !focus.world_has_keys() || !keys.just_pressed(KeyCode::Escape) {
         return;
@@ -254,6 +257,8 @@ pub fn escape_system(
     }
     if target.id.is_some() {
         target.id = None;
+    } else {
+        menu.open = true;
     }
 }
 

@@ -8,6 +8,7 @@ mod action_bar;
 mod chat;
 mod dialogue;
 mod frames;
+mod menu;
 mod movement;
 mod portrait;
 mod shop;
@@ -262,7 +263,8 @@ fn main() -> Result<()> {
         .init_resource::<action_bar::Picker>()
         .init_resource::<frames::FrameMembers>()
         .init_resource::<dialogue::Dialogue>()
-        .init_resource::<shop::ShopUi>();
+        .init_resource::<shop::ShopUi>()
+        .init_resource::<menu::GameMenu>();
     kuluu::view_native::action_bar::register_store(&mut app);
 
     app.add_systems(
@@ -280,6 +282,7 @@ fn main() -> Result<()> {
             frames::spawn_frames,
             dialogue::spawn_dialogue,
             shop::spawn_shop,
+            menu::spawn_menu,
         ),
     );
     app.add_systems(
@@ -292,6 +295,8 @@ fn main() -> Result<()> {
     app.add_systems(
         Update,
         (
+            menu::menu_input_system,
+            menu::update_menu,
             shop::shop_input_system,
             shop::update_shop,
             dialogue::dialogue_input_system,
