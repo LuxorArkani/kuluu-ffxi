@@ -58,6 +58,9 @@ const CARET: &str = "_";
 const NEXT_HINT: &str = "Click, Space or Enter for the next line";
 const ENTRY_HINT: &str = "Enter sends the line. Escape goes back.";
 const REPLY_HINT: &str = "Click a reply or press its number";
+const LOCKED_HINT: &str = "You can not leave this conversation yet";
+/// The box says that the player can not leave for this time.
+const REFUSED_SECS: f64 = 2.5;
 const ENTRY_PROMPT: &str = "Enter a name.";
 const PLATE: Color = Color::srgb(0.16, 0.15, 0.13);
 const REPLY: Color = Color::srgba(0.09, 0.10, 0.12, 0.94);
@@ -75,9 +78,11 @@ const REPLY_KEYS: [KeyCode; 9] = [
 ];
 
 /// The line that the player types for a conversation that asks for one.
-#[derive(Resource, Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Resource, Debug, Default, Clone, PartialEq)]
 pub struct Dialogue {
     pub entry: String,
+    /// The box says that the player can not leave, until this time.
+    pub refused_until: f64,
 }
 
 #[derive(Component)]
@@ -318,6 +323,7 @@ pub fn dialogue_input_system(
     pointer: Res<MousePointer>,
     under: Res<UnderPointer>,
     scene: Res<SceneState>,
+    time: Res<Time<Real>>,
     cmd_tx: Option<Res<CommandTx>>,
     boxes: Query<(), With<DialogueBox>>,
     replies: Query<&ReplyButton>,
@@ -374,8 +380,15 @@ pub fn dialogue_input_system(
     let mut used_key = false;
     if key_state.just_pressed(KeyCode::Escape) {
         used_key = true;
-        if let Some(command) = leave_command(dialog) {
-            send(command);
+        tracing::debug!(
+            cancel_armed = dialog.cancel_armed,
+            custom_menu = dialog.custom_menu,
+            replies = count,
+            "escape in a conversation"
+        );
+        match leave_command(dialog) {
+            Some(command) => send(command),
+            None => dialogue.refused_until = time.elapsed_secs_f64() + REFUSED_SECS,
         }
     } else if count == 0 {
         if key_state.just_pressed(KeyCode::Space) || key_state.just_pressed(KeyCode::Enter) {
@@ -528,6 +541,7 @@ pub fn update_portrait_layout(
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn update_dialogue(
     scene: Res<SceneState>,
+    time: Res<Time<Real>>,
     dialogue: Res<Dialogue>,
     under: Res<UnderPointer>,
     mut frame: Query<
@@ -607,7 +621,9 @@ pub fn update_dialogue(
         set_text(&mut body, text);
     }
     if let Ok(mut hint) = hint.single_mut() {
-        set_text(&mut hint, hint_text.to_string());
+        let refused = time.elapsed_secs_f64() < dialogue.refused_until;
+        let shown_hint = if refused { LOCKED_HINT } else { hint_text };
+        set_text(&mut hint, shown_hint.to_string());
     }
     let count = if dialog.text_entry {
         0
