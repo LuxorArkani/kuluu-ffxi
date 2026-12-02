@@ -5,6 +5,9 @@
 //! rules in `INTERACTION-RULES.md` are the specification for those.
 
 mod movement;
+mod target_frame;
+mod targeting;
+mod ui;
 
 use std::sync::Arc;
 
@@ -224,7 +227,14 @@ fn main() -> Result<()> {
         ))
         .insert_resource(CommandTx(cmd_tx));
     kuluu_render::hud::menu::set_root_grouped(true);
-    app.add_plugins((ViewerCorePlugin::<NativeSource>::default(), MousePlugin));
+    app.add_plugins((
+        ViewerCorePlugin::<NativeSource>::default(),
+        MousePlugin,
+        ui::UiPlugin,
+    ));
+    // The click rules of Arkanum take the place of the click system of the engine.
+    app.insert_resource(kuluu_render::picking::WorldPickingEnabled(false))
+        .init_resource::<targeting::Notice>();
 
     app.add_systems(
         Startup,
@@ -232,8 +242,26 @@ fn main() -> Result<()> {
             kuluu_render::scene::setup_world,
             kuluu_render::camera::spawn_camera,
             kuluu_render::zone_lines::setup_zone_line_assets,
+            kuluu_render::camera::configure_gizmo_render_layer,
+            kuluu_render::hud::target_pointer::spawn_target_pointer,
+            target_frame::spawn_target_frame,
         ),
     );
+    app.add_systems(
+        Update,
+        (
+            targeting::click_system.after(ui::pointer_on_ui_system),
+            targeting::tab_system,
+            targeting::escape_system,
+            targeting::drop_lost_target_system,
+            kuluu::view_native::input::dispatch_target_change_system,
+            target_frame::update_target_frame,
+            target_frame::update_notice,
+            kuluu_render::hud::target_pointer::update_target_pointer,
+        )
+            .chain(),
+    );
+    app.add_systems(Update, kuluu::view_native::input::sync_target_lock_system);
     app.add_systems(
         FixedUpdate,
         (

@@ -31,7 +31,7 @@ pub struct Mover {
 }
 
 /// The unit vector of a heading on the wire X and Y axes.
-fn heading_to_forward(heading: u8) -> (f32, f32) {
+pub(crate) fn heading_to_forward(heading: u8) -> (f32, f32) {
     let angle = f32::from(heading) * std::f32::consts::TAU / HEADING_STEPS;
     (angle.cos(), -angle.sin())
 }

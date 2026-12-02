@@ -1,0 +1,289 @@
+//! Targeting with the mouse and the keyboard. Tier: client-only.
+//!
+//! The rules are in `INTERACTION-RULES.md`: a left click targets, a right click
+//! or a double left click targets and acts, Tab goes through the enemies in
+//! front from the nearest, and Escape clears the target. Each command that this
+//! module sends is one that the engine already sends.
+
+use bevy::prelude::*;
+use kuluu::view_native::engage;
+use kuluu::view_native::input::CommandTx;
+use kuluu_render::camera::{heading_for_yaw, ChaseCamera};
+use kuluu_render::hud::action_model::NPC_INTERACT_YALMS;
+use kuluu_render::mouse::HudDragCapture;
+use kuluu_render::picking::HoveredEntity;
+use kuluu_render::{MousePointer, SceneState, Target};
+use kuluu_session::state::{ActionKind, AgentCommand};
+use kuluu_snapshot::{Entity, EntityKind, ReactorGoal, SceneSnapshot};
+
+use crate::movement::heading_to_forward;
+use crate::ui::PointerOnUi;
+
+/// Tab does not select an entity that is farther than this.
+const TAB_RANGE_YALMS: f32 = 50.0;
+/// "In front" is not more than 60 degrees to each side of the direction of the camera. This is the
+/// cosine of that angle.
+const TAB_CONE_COSINE: f32 = 0.5;
+/// Two left clicks on one entity in this time are a double click.
+const DOUBLE_CLICK_SECS: f64 = 0.4;
+/// A notice stays on the screen for this time.
+const NOTICE_SECS: f64 = 3.0;
+
+/// A short line for the player, such as the reason that an action did not start.
+#[derive(Resource, Debug, Default, Clone, PartialEq)]
+pub struct Notice {
+    pub text: String,
+    pub until: f64,
+}
+
+impl Notice {
+    fn show(&mut self, text: String, now: f64) {
+        self.text = text;
+        self.until = now + NOTICE_SECS;
+    }
+}
+
+#[derive(Default)]
+pub struct ClickState {
+    /// The two buttons were down together in this press. That is a run, not a click.
+    chord: bool,
+    last_left: Option<(u32, f64)>,
+}
+
+fn distance(a: kuluu_snapshot::Vec3, b: kuluu_snapshot::Vec3) -> f32 {
+    let (dx, dy, dz) = (a.x - b.x, a.y - b.y, a.z - b.z);
+    (dx * dx + dy * dy + dz * dz).sqrt()
+}
+
+fn engaged(snap: &SceneSnapshot) -> Option<u32> {
+    match snap.current_goal {
+        Some(ReactorGoal::Engaged { target_id, .. })
+        | Some(ReactorGoal::Engaging { target_id, .. }) => Some(target_id),
+        _ => None,
+    }
+}
+
+/// The command for the default action on the entity, or the reason that there is none.
+fn default_action(snap: &SceneSnapshot, entity: &Entity) -> Result<Option<AgentCommand>, String> {
+    let self_pos = snap.self_pos.pos;
+    match entity.kind {
+        // The menu of a player comes with the menus.
+        EntityKind::Pc => Ok(None),
+        EntityKind::Mob => {
+            match engage::rejection_line(entity, self_pos, snap.self_char_id, &snap.party) {
+                Some(line) => Err(line),
+                None => Ok(Some(AgentCommand::Engage {
+                    target_id: entity.id,
+                })),
+            }
+        }
+        _ if distance(entity.pos, self_pos) > NPC_INTERACT_YALMS => Err(format!(
+            "{} is too far away.",
+            entity.name.as_deref().unwrap_or("Your target")
+        )),
+        _ => Ok(Some(AgentCommand::Action {
+            target_id: entity.id,
+            target_index: entity.act_index,
+            kind: ActionKind::Talk,
+        })),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn click_system(
+    buttons: Res<ButtonInput<MouseButton>>,
+    pointer: Res<MousePointer>,
+    hovered: Res<HoveredEntity>,
+    on_ui: Res<PointerOnUi>,
+    capture: Res<HudDragCapture>,
+    time: Res<Time<Real>>,
+    scene: Res<SceneState>,
+    cmd_tx: Option<Res<CommandTx>>,
+    mut target: ResMut<Target>,
+    mut notice: ResMut<Notice>,
+    mut state: Local<ClickState>,
+) {
+    let left_held = buttons.pressed(MouseButton::Left);
+    let right_held = buttons.pressed(MouseButton::Right);
+    if left_held && right_held {
+        state.chord = true;
+    }
+    let chord = state.chord;
+    if !left_held && !right_held {
+        state.chord = false;
+    }
+    if chord || on_ui.0 || capture.0 {
+        return;
+    }
+    let left_click = buttons.just_released(MouseButton::Left)
+        && !pointer.left_dragged
+        && !pointer.left_drag_ended;
+    let right_click = buttons.just_released(MouseButton::Right)
+        && !pointer.right_dragged
+        && !pointer.right_drag_ended;
+    if !left_click && !right_click {
+        return;
+    }
+    // A click on the ground does nothing. Escape clears the target.
+    let Some(id) = hovered.id else {
+        return;
+    };
+    let snap = &scene.snapshot;
+    let Some(entity) = snap.entities.iter().find(|e| e.id == id) else {
+        return;
+    };
+    if !entity.is_targetable() {
+        return;
+    }
+    let now = time.elapsed_secs_f64();
+    let double = left_click
+        && state
+            .last_left
+            .is_some_and(|(last, at)| last == id && now - at <= DOUBLE_CLICK_SECS);
+    state.last_left = if left_click && !double {
+        Some((id, now))
+    } else {
+        None
+    };
+    if target.id != Some(id) {
+        target.id = Some(id);
+    }
+    if !right_click && !double {
+        return;
+    }
+    match default_action(snap, entity) {
+        Ok(Some(command)) => {
+            if let Some(cmd_tx) = cmd_tx {
+                let _ = cmd_tx.0.try_send(command);
+            }
+        }
+        Ok(None) => {}
+        Err(line) => notice.show(line, now),
+    }
+}
+
+/// The entities that Tab goes through, from the nearest. The list has the enemies in front. When
+/// there is no enemy in front, it has the NPCs and the players in front.
+fn tab_candidates(snap: &SceneSnapshot, forward: (f32, f32)) -> Vec<u32> {
+    let self_pos = snap.self_pos.pos;
+    let in_front = |e: &&Entity| {
+        let (dx, dy) = (e.pos.x - self_pos.x, e.pos.y - self_pos.y);
+        let ahead = dx * forward.0 + dy * forward.1;
+        ahead > (dx * dx + dy * dy).sqrt() * TAB_CONE_COSINE
+            && Some(e.id) != snap.self_char_id
+            && e.is_cycle_candidate()
+            && distance(e.pos, self_pos) <= TAB_RANGE_YALMS
+    };
+    let nearest_first = |kinds: &[EntityKind]| {
+        let mut found: Vec<(u32, f32)> = snap
+            .entities
+            .iter()
+            .filter(|e| kinds.contains(&e.kind))
+            .filter(in_front)
+            .map(|e| (e.id, distance(e.pos, self_pos)))
+            .collect();
+        found.sort_by(|a, b| a.1.total_cmp(&b.1));
+        found.into_iter().map(|(id, _)| id).collect::<Vec<_>>()
+    };
+    let enemies = nearest_first(&[EntityKind::Mob]);
+    if !enemies.is_empty() {
+        return enemies;
+    }
+    nearest_first(&[EntityKind::Npc, EntityKind::Pc])
+}
+
+/// The entity after the current one in the list, or before it. The list starts again at its end.
+fn tab_step(candidates: &[u32], current: Option<u32>, back: bool) -> Option<u32> {
+    let count = candidates.len();
+    if count == 0 {
+        return None;
+    }
+    let at = current.and_then(|id| candidates.iter().position(|c| *c == id));
+    let next = match (at, back) {
+        (None, false) => 0,
+        (None, true) => count - 1,
+        (Some(i), false) => (i + 1) % count,
+        (Some(i), true) => (i + count - 1) % count,
+    };
+    Some(candidates[next])
+}
+
+pub fn tab_system(
+    keys: Res<ButtonInput<KeyCode>>,
+    scene: Res<SceneState>,
+    chase: Option<Res<ChaseCamera>>,
+    mut target: ResMut<Target>,
+) {
+    if !keys.just_pressed(KeyCode::Tab) {
+        return;
+    }
+    let Some(chase) = chase else {
+        return;
+    };
+    let back = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    let forward = heading_to_forward(heading_for_yaw(chase.yaw));
+    let candidates = tab_candidates(&scene.snapshot, forward);
+    if let Some(id) = tab_step(&candidates, target.id, back) {
+        if target.id != Some(id) {
+            target.id = Some(id);
+        }
+    }
+}
+
+/// Escape stops the attack when the character fights. If not, it clears the target.
+pub fn escape_system(
+    keys: Res<ButtonInput<KeyCode>>,
+    scene: Res<SceneState>,
+    cmd_tx: Option<Res<CommandTx>>,
+    mut target: ResMut<Target>,
+) {
+    if !keys.just_pressed(KeyCode::Escape) {
+        return;
+    }
+    let snap = &scene.snapshot;
+    let fought = engaged(snap).and_then(|id| snap.entities.iter().find(|e| e.id == id));
+    if let (Some(entity), Some(cmd_tx)) = (fought, cmd_tx) {
+        let _ = cmd_tx.0.try_send(AgentCommand::Action {
+            target_id: entity.id,
+            target_index: entity.act_index,
+            kind: ActionKind::AttackOff,
+        });
+        return;
+    }
+    if target.id.is_some() {
+        target.id = None;
+    }
+}
+
+/// The target goes when its entity leaves the zone or can not be a target.
+pub fn drop_lost_target_system(scene: Res<SceneState>, mut target: ResMut<Target>) {
+    let Some(id) = target.id else {
+        return;
+    };
+    let kept = scene
+        .snapshot
+        .entities
+        .iter()
+        .any(|e| e.id == id && e.is_targetable());
+    if !kept {
+        target.id = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab_goes_forward_and_back_and_starts_again_at_the_end() {
+        let list = [10, 20, 30];
+        assert_eq!(tab_step(&list, None, false), Some(10));
+        assert_eq!(tab_step(&list, None, true), Some(30));
+        assert_eq!(tab_step(&list, Some(10), false), Some(20));
+        assert_eq!(tab_step(&list, Some(30), false), Some(10));
+        assert_eq!(tab_step(&list, Some(10), true), Some(30));
+        // A target that is not in the list starts the list.
+        assert_eq!(tab_step(&list, Some(99), false), Some(10));
+        assert_eq!(tab_step(&[], Some(10), false), None);
+    }
+}
