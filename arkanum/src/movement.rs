@@ -3,7 +3,9 @@
 //! The rules are in `INTERACTION-RULES.md`: W, A, S and D move, both mouse
 //! buttons run forward, and the character stops when the key comes up. The
 //! direction is from the camera. The collision step, the speed and the server
-//! command are the ones of the engine.
+//! command are the ones of the engine. While the character attacks and stands,
+//! it turns to its enemy, because the server refuses an attack on an enemy that
+//! the character does not face.
 
 use bevy::prelude::*;
 use kuluu::view_native::input::{camera_relative_motion_heading, CommandTx, LocalPlayerPrediction};
@@ -15,12 +17,17 @@ use kuluu_render::dat_mzb::MzbCollisionGeometry;
 use kuluu_render::scene::ZoneFloorGate;
 use kuluu_render::{MousePointer, SceneState};
 use kuluu_session::state::{move_speed_yps, AgentCommand};
+use kuluu_snapshot::{ReactorGoal, SceneSnapshot};
 
 /// The prediction takes the place of the server when the two are farther apart than this.
 const RESYNC_YALMS: f32 = 5.0;
 /// A change of height smaller than this is not sent while the character stands.
 const STANDING_Z_EPSILON: f32 = 0.01;
 const HEADING_STEPS: f32 = 256.0;
+/// The character does not turn for a difference smaller than this, in steps of the heading.
+const FACE_TOLERANCE_STEPS: u8 = 3;
+/// The character does not turn to an enemy that is nearer than this: the direction is not stable.
+const FACE_MIN_YALMS: f32 = 0.2;
 
 /// The state of the mover that lives from one tick to the next.
 #[derive(Default)]
@@ -28,12 +35,40 @@ pub struct Mover {
     walker: Walker,
     /// The character, the zone and the load of the zone that the state belongs to.
     identity: Option<(Option<u32>, Option<u16>, Option<u32>, u64)>,
+    /// The heading that the mover sent to turn the character to its enemy.
+    faced: Option<u8>,
 }
 
 /// The unit vector of a heading on the wire X and Y axes.
 pub(crate) fn heading_to_forward(heading: u8) -> (f32, f32) {
     let angle = f32::from(heading) * std::f32::consts::TAU / HEADING_STEPS;
     (angle.cos(), -angle.sin())
+}
+
+/// The heading from one point to a different point on the wire X and Y axes.
+fn heading_toward(from: (f32, f32), to: (f32, f32)) -> u8 {
+    let angle = (-(to.1 - from.1)).atan2(to.0 - from.0);
+    let steps = (angle / std::f32::consts::TAU * HEADING_STEPS).round();
+    steps.rem_euclid(HEADING_STEPS) as u8
+}
+
+/// The smallest number of steps between two headings.
+fn heading_gap(a: u8, b: u8) -> u8 {
+    let gap = a.wrapping_sub(b);
+    gap.min(gap.wrapping_neg())
+}
+
+/// The heading to the enemy that the character attacks.
+fn heading_to_enemy(snap: &SceneSnapshot, from: Vec3) -> Option<u8> {
+    let target_id = match snap.current_goal {
+        Some(ReactorGoal::Engaged { target_id, .. })
+        | Some(ReactorGoal::Engaging { target_id, .. }) => target_id,
+        _ => return None,
+    };
+    let enemy = snap.entities.iter().find(|e| e.id == target_id)?;
+    let (dx, dy) = (enemy.pos.x - from.x, enemy.pos.y - from.y);
+    (dx * dx + dy * dy > FACE_MIN_YALMS * FACE_MIN_YALMS)
+        .then(|| heading_toward((from.x, from.y), (enemy.pos.x, enemy.pos.y)))
 }
 
 /// The forward and the sideways input, each -1, 0 or 1.
@@ -122,11 +157,20 @@ pub fn move_self_system(
         move_axes(&keys, &pointer)
     };
     let moving = forward != 0.0 || sideways != 0.0;
+    // The last heading that the character has: the one that the mover sent, or that of the server.
+    let current = mover.faced.unwrap_or(self_pos.heading);
+    let to_enemy = heading_to_enemy(snap, from)
+        .filter(|wanted| heading_gap(*wanted, current) > FACE_TOLERANCE_STEPS);
     let heading = if moving {
+        mover.faced = None;
         camera_relative_motion_heading(heading_for_yaw(chase.yaw), forward, sideways)
     } else {
-        self_pos.heading
+        to_enemy.unwrap_or(current)
     };
+    let turned = !moving && to_enemy.is_some();
+    if turned {
+        mover.faced = Some(heading);
+    }
     let (dx, dy) = if moving {
         let (x, y) = heading_to_forward(heading);
         (x * speed * dt, y * speed * dt)
@@ -157,7 +201,7 @@ pub fn move_self_system(
             ..default()
         };
     }
-    if moving || (to.z - from.z).abs() > STANDING_Z_EPSILON {
+    if moving || turned || (to.z - from.z).abs() > STANDING_Z_EPSILON {
         let _ = cmd_tx.0.try_send(AgentCommand::Move {
             x: to.x,
             y: to.y,
@@ -170,6 +214,19 @@ pub fn move_self_system(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_heading_to_a_point_is_the_heading_that_goes_forward_to_it() {
+        for (to, wanted) in [((10.0, 0.0), 0), ((0.0, -10.0), 64), ((-10.0, 0.0), 128)] {
+            let heading = heading_toward((0.0, 0.0), to);
+            assert_eq!(heading, wanted, "{to:?}");
+            let (x, y) = heading_to_forward(heading);
+            assert!((x * 10.0 - to.0).abs() < 0.01 && (y * 10.0 - to.1).abs() < 0.01);
+        }
+        assert_eq!(heading_gap(2, 254), 4);
+        assert_eq!(heading_gap(254, 2), 4);
+        assert_eq!(heading_gap(100, 90), 10);
+    }
 
     #[test]
     fn both_mouse_buttons_run_forward_and_opposite_keys_cancel() {
