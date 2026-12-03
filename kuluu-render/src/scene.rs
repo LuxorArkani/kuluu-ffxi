@@ -425,6 +425,12 @@ pub fn sync_entities_system(
         let world_pos = ffxi_to_bevy(wire.pos);
         let is_self = table.is_self(wire.id);
 
+        // The own character has no chase state. A state from the time before the player took
+        // control of it would move it from an old position when the player leaves it again.
+        if is_self {
+            prediction.by_id.remove(&wire.id);
+        }
+
         if !is_self
             && matches!(
                 wire.kind,
@@ -504,6 +510,12 @@ pub fn sync_entities_system(
                     commands
                         .entity(existing)
                         .remove::<(IsSelf, PrevRenderPos, CurrRenderPos)>();
+                    // The step of the own character can put this character at the position
+                    // of the new one for this frame. It stays at its own position.
+                    prediction.by_id.remove(&wire.id);
+                    if let Ok(mut t) = queries.xform.get_mut(existing) {
+                        t.translation = world_pos;
+                    }
                 }
             }
             None => {

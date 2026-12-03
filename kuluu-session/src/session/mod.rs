@@ -189,6 +189,19 @@ struct KeyItemTableFlags {
 /// The Say line that asks the Arkanum server module for the control of a companion.
 const CONTROL_REQUEST_LINE: &str = "!!control";
 
+/// After a change of control, a position command can still be one that the front end made
+/// for the character before. The session drops such a command for this long.
+const STALE_MOVE_WINDOW: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// True when `point` is nearer to `old` than to `new`.
+fn nearer_to_old(point: Vec3, old: Vec3, new: Vec3) -> bool {
+    let gap = |to: Vec3| {
+        let (dx, dy, dz) = (point.x - to.x, point.y - to.y, point.z - to.z);
+        dx * dx + dy * dy + dz * dz
+    };
+    gap(old) < gap(new)
+}
+
 /// The session waits this long for the answer to a request for control.
 const CONTROL_ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
@@ -2846,6 +2859,8 @@ async fn keepalive_loop(
     let mut pending_control: Option<(u32, String, std::time::Instant)> = None;
     // The companion that the player took control of in this zone.
     let mut control: Option<(u32, String)> = None;
+    // The position of the character before the last change of control, and the time of it.
+    let mut left_at: Option<(Vec3, std::time::Instant)> = None;
 
     let mut reconnect_via_zoneline: Option<u32> = None;
     let mut terminal_disconnect = false;
@@ -2964,6 +2979,11 @@ async fn keepalive_loop(
                     // The server gives the next packets of the client to the companion. A
                     // position of the character before must not move the companion.
                     Some(AgentCommand::Move { .. }) if pending_control.is_some() => {}
+                    Some(AgentCommand::Move { x, y, z, .. })
+                        if left_at.is_some_and(|(old, since)| {
+                            since.elapsed() < STALE_MOVE_WINDOW
+                                && nearer_to_old(Vec3 { x, y, z }, old, self_pos.pos)
+                        }) => {}
                     Some(AgentCommand::Move { x, y, z, heading }) => {
                         // Translation (not a turn-in-place) interrupts a spell in
                         // flight — retail cancels the cast when the caster moves.
@@ -5258,14 +5278,24 @@ async fn keepalive_loop(
 
                             if sub.opcode == crate::companion::ARKANUM_PACKET {
                                 if let Some(change) = crate::companion::decode_control(sub.data) {
-                                    let wanted = pending_control.take();
-                                    let name = wanted
-                                        .filter(|(id, ..)| change.changed && *id == change.char_id)
-                                        .map(|(_, name, _)| name);
-                                    let Some(name) = name else {
+                                    // The answer is for the request that waits, or for one
+                                    // that the player made before it. The server did each
+                                    // change that it tells of, so the session follows each.
+                                    let asked = pending_control
+                                        .as_ref()
+                                        .filter(|(id, ..)| *id == change.char_id)
+                                        .map(|(_, name, _)| name.clone());
+                                    if asked.is_some() || !change.changed {
+                                        pending_control = None;
+                                    }
+                                    if !change.changed {
                                         tracing::warn!(?change, "the server refused the control");
                                         continue;
-                                    };
+                                    }
+                                    let name = asked
+                                        .or_else(|| name_cache.get(&change.char_id).cloned())
+                                        .unwrap_or_default();
+                                    left_at = Some((self_pos.pos, std::time::Instant::now()));
                                     self_char_id = change.char_id;
                                     character_name.clone_from(&name);
                                     self_act_index = Some(change.act_index);

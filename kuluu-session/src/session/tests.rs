@@ -5355,3 +5355,11 @@ fn battle2_knockbacks_are_none_without_a_level() {
     w.write(0, 1);
     assert!(super::decode_battle2_knockbacks(&w.into_bytes()).is_none());
 }
+
+#[test]
+fn a_position_near_the_character_before_is_nearer_to_the_old_place() {
+    let at = |x: f32| Vec3 { x, y: 0.0, z: 0.0 };
+    assert!(nearer_to_old(at(1.0), at(0.0), at(10.0)));
+    assert!(!nearer_to_old(at(9.5), at(0.0), at(10.0)));
+    assert!(!nearer_to_old(at(3.0), at(3.0), at(3.0)));
+}
