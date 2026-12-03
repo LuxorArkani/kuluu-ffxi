@@ -8,6 +8,7 @@ mod action_bar;
 mod bag;
 mod book;
 mod chat;
+mod companions;
 mod defeat;
 mod dialogue;
 mod frames;
@@ -185,6 +186,7 @@ fn main() -> Result<()> {
         .init_resource::<defeat::DefeatUi>()
         .init_resource::<book::BookUi>()
         .init_resource::<sheet::SheetUi>()
+        .init_resource::<companions::CompanionsUi>()
         .init_resource::<loot::Answered>()
         .init_resource::<menu::GameMenu>();
     kuluu::view_native::action_bar::register_store(&mut app);
@@ -219,6 +221,7 @@ fn main() -> Result<()> {
             loot::spawn_loot,
             book::spawn_book,
             sheet::spawn_sheet,
+            companions::spawn_companions,
         ),
     );
     app.add_systems(
@@ -287,6 +290,8 @@ fn main() -> Result<()> {
             book::update_book,
             sheet::sheet_input_system,
             sheet::update_sheet,
+            companions::companions_input_system,
+            companions::update_companions,
         )
             .chain()
             .run_if(in_world)

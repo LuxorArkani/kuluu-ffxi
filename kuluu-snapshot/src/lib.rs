@@ -735,6 +735,70 @@ pub enum TreasureEntry {
     Lotted,
 }
 
+/// Enhanced (Arkanum companions): one character of the account of the player.
+#[derive(Debug, Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CompanionEntry {
+    pub char_id: u32,
+    pub name: String,
+    pub zone: u16,
+    pub main_job: u8,
+    pub main_level: u8,
+    pub sub_job: u8,
+    pub sub_level: u8,
+    /// The character that the player controls.
+    pub is_you: bool,
+    /// The character that is in the world as the companion of the player.
+    pub with_you: bool,
+}
+
+/// Enhanced (Arkanum companions): one item in a bag of a character of the account.
+#[derive(Debug, Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CompanionItem {
+    pub slot: u8,
+    pub item_id: u16,
+    pub quantity: u16,
+}
+
+/// Enhanced (Arkanum companions): one bag of a character of the account.
+#[derive(Debug, Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CompanionBag {
+    pub container: u8,
+    pub items: Vec<CompanionItem>,
+}
+
+/// Enhanced (Arkanum companions): the jobs, the equipment and the bags of one character of the
+/// account.
+#[derive(Debug, Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CompanionSheet {
+    pub char_id: u32,
+    pub hp: u16,
+    pub mp: u16,
+    pub main_job: u8,
+    pub sub_job: u8,
+    pub main_level: u8,
+    pub sub_level: u8,
+    /// The level of each job, by job id. Level 0 is a job that the character does not have.
+    pub job_levels: Vec<u8>,
+    /// The item id in each equipment slot. Id 0 is an empty slot.
+    pub equipment: Vec<u16>,
+    pub gil: u32,
+    /// The character is in the world. Only then are the next three fields known.
+    pub live: bool,
+    pub max_hp: u16,
+    pub max_mp: u16,
+    /// STR, DEX, VIT, AGI, INT, MND, CHR.
+    pub stats: Vec<u16>,
+    pub bags: Vec<CompanionBag>,
+}
+
+/// Enhanced (Arkanum companions): what the server told about the characters of the account.
+#[derive(Debug, Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CompanionBook {
+    pub roster: Vec<CompanionEntry>,
+    /// The sheets that the player asked for, one for each character at most.
+    pub sheets: Vec<CompanionSheet>,
+}
+
 /// One occupied treasure-pool slot, as the pool panel renders it.
 #[derive(Debug, Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct TreasurePoolSlot {
@@ -907,6 +971,10 @@ pub struct SceneSnapshot {
     /// Occupied treasure-pool slots, newest drop last. Empty when the pool is.
     #[serde(default)]
     pub treasure_pool: Vec<TreasurePoolSlot>,
+
+    /// Enhanced (Arkanum companions): the characters of the account.
+    #[serde(default)]
+    pub companions: CompanionBook,
 
     #[serde(default)]
     pub status_icons: Vec<u16>,
@@ -2273,6 +2341,7 @@ mod tests {
             }],
             chat_base_seq: 0,
             treasure_pool: vec![],
+            companions: CompanionBook::default(),
             diagnostics: Diagnostics {
                 stage: Some(Stage::InZone),
                 blowfish_status: Some(BlowfishStatus::Accepted),
@@ -2867,6 +2936,7 @@ mod tests {
             "shop",
             "delivery_box",
             "treasure_pool",
+            "companions",
             "status_icons",
             "status_icon_expiries",
             "ability_recasts",
@@ -2909,7 +2979,7 @@ mod tests {
         assert_eq!(got, want, "SceneSnapshot fields changed: additive-only, update this pin deliberately and rebuild relay consumers together");
     }
 
-    const SNAPSHOT_DEFAULT_POSTCARD_HEX: &str = "00000000000000000000000000000000191900000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
+    const SNAPSHOT_DEFAULT_POSTCARD_HEX: &str = "000000000000000000000000000000001919000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
 
     /// Postcard is positional, not self-describing: field ORDER and TYPES are
     /// the wire format. Any reorder/retype (and any append) changes these

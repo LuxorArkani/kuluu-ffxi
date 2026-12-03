@@ -1,0 +1,298 @@
+//! Enhanced (Arkanum companions): the lines that the client sends to the server module, and the
+//! packet with which the module answers.
+//!
+//! A companion is a different character of the account of the player. The server module puts it
+//! in the world with no client. The client asks with lines in the Say channel, which the module
+//! reads and does not show. The module answers with packet 0x1F0, which no packet of the game
+//! uses. The layout is that of `modules/arkanum/companion.cpp` in the server tree. The offsets
+//! here are in the body of the packet, which starts after the 4 bytes of the header.
+
+use kuluu_snapshot::{CompanionBag, CompanionEntry, CompanionItem, CompanionSheet};
+use serde::{Deserialize, Serialize};
+
+/// The id of the packet of the server module.
+pub const ARKANUM_PACKET: u16 = 0x1F0;
+
+const KIND_OFFSET: usize = 0;
+const COUNT_OFFSET: usize = 1;
+
+const KIND_ROSTER: u8 = 1;
+const KIND_SHEET: u8 = 2;
+const KIND_BAG: u8 = 3;
+
+const ROSTER_FIRST_ENTRY: usize = 4;
+const ROSTER_ENTRY_SIZE: usize = 28;
+const ROSTER_NAME_OFFSET: usize = 12;
+const ROSTER_NAME_SIZE: usize = 16;
+const ROSTER_FLAG_YOU: u8 = 0x01;
+const ROSTER_FLAG_WITH_YOU: u8 = 0x02;
+
+const SHEET_ID_OFFSET: usize = 4;
+const SHEET_HP_OFFSET: usize = 8;
+const SHEET_MP_OFFSET: usize = 10;
+const SHEET_JOBS_OFFSET: usize = 12;
+const SHEET_LEVEL_OFFSET: usize = 16;
+const SHEET_EQUIP_OFFSET: usize = 40;
+const SHEET_GIL_OFFSET: usize = 72;
+const SHEET_LIVE_OFFSET: usize = 76;
+const SHEET_MAX_HP_OFFSET: usize = 78;
+const SHEET_MAX_MP_OFFSET: usize = 80;
+const SHEET_STATS_OFFSET: usize = 82;
+const SHEET_SIZE: usize = 96;
+const SHEET_JOB_COUNT: usize = 24;
+const SHEET_EQUIP_SLOTS: usize = 16;
+const SHEET_STAT_COUNT: usize = 7;
+
+const BAG_ID_OFFSET: usize = 4;
+const BAG_CONTAINER_OFFSET: usize = 8;
+const BAG_FIRST_ENTRY: usize = 12;
+const BAG_ENTRY_SIZE: usize = 6;
+
+/// What the player asks of the server module.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "request", rename_all = "snake_case")]
+pub enum CompanionRequest {
+    /// The characters of the account.
+    List,
+    /// The jobs, the equipment and the bags of one character of the account.
+    View { char_id: u32 },
+    /// Make that character the companion.
+    Summon { char_id: u32 },
+    /// Send the companion away.
+    Dismiss,
+}
+
+impl CompanionRequest {
+    /// The line that the server module reads.
+    pub fn line(&self) -> String {
+        match self {
+            CompanionRequest::List => "!!list".to_string(),
+            CompanionRequest::View { char_id } => format!("!!view {char_id}"),
+            CompanionRequest::Summon { char_id } => format!("!!summon {char_id}"),
+            CompanionRequest::Dismiss => "!!dismiss".to_string(),
+        }
+    }
+}
+
+/// One answer of the server module.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CompanionUpdate {
+    Roster {
+        roster: Vec<CompanionEntry>,
+    },
+    /// The sheet comes after the bags of the character.
+    Sheet {
+        sheet: Box<CompanionSheet>,
+    },
+    Bag {
+        char_id: u32,
+        bag: CompanionBag,
+    },
+}
+
+fn u16_at(body: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(body.get(at..at + 2)?.try_into().ok()?))
+}
+
+fn u32_at(body: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(body.get(at..at + 4)?.try_into().ok()?))
+}
+
+/// Reads the body of the packet. A body that is too short for what it says gives `None`.
+pub fn decode(body: &[u8]) -> Option<CompanionUpdate> {
+    let kind = *body.get(KIND_OFFSET)?;
+    let count = usize::from(*body.get(COUNT_OFFSET)?);
+    match kind {
+        KIND_ROSTER => {
+            let mut roster = Vec::with_capacity(count);
+            for index in 0..count {
+                let at = ROSTER_FIRST_ENTRY + index * ROSTER_ENTRY_SIZE;
+                let entry = body.get(at..at + ROSTER_ENTRY_SIZE)?;
+                let name = &entry[ROSTER_NAME_OFFSET..ROSTER_NAME_OFFSET + ROSTER_NAME_SIZE];
+                let end = name.iter().position(|b| *b == 0).unwrap_or(name.len());
+                let flags = entry[10];
+                roster.push(CompanionEntry {
+                    char_id: u32_at(entry, 0)?,
+                    name: String::from_utf8_lossy(&name[..end]).into_owned(),
+                    zone: u16_at(entry, 4)?,
+                    main_job: entry[6],
+                    main_level: entry[7],
+                    sub_job: entry[8],
+                    sub_level: entry[9],
+                    is_you: flags & ROSTER_FLAG_YOU != 0,
+                    with_you: flags & ROSTER_FLAG_WITH_YOU != 0,
+                });
+            }
+            Some(CompanionUpdate::Roster { roster })
+        }
+        KIND_SHEET => {
+            if body.len() < SHEET_SIZE {
+                return None;
+            }
+            let mut equipment = Vec::with_capacity(SHEET_EQUIP_SLOTS);
+            for slot in 0..SHEET_EQUIP_SLOTS {
+                equipment.push(u16_at(body, SHEET_EQUIP_OFFSET + slot * 2)?);
+            }
+            let mut stats = Vec::with_capacity(SHEET_STAT_COUNT);
+            for stat in 0..SHEET_STAT_COUNT {
+                stats.push(u16_at(body, SHEET_STATS_OFFSET + stat * 2)?);
+            }
+            Some(CompanionUpdate::Sheet {
+                sheet: Box::new(CompanionSheet {
+                    char_id: u32_at(body, SHEET_ID_OFFSET)?,
+                    hp: u16_at(body, SHEET_HP_OFFSET)?,
+                    mp: u16_at(body, SHEET_MP_OFFSET)?,
+                    main_job: body[SHEET_JOBS_OFFSET],
+                    sub_job: body[SHEET_JOBS_OFFSET + 1],
+                    main_level: body[SHEET_JOBS_OFFSET + 2],
+                    sub_level: body[SHEET_JOBS_OFFSET + 3],
+                    job_levels: body[SHEET_LEVEL_OFFSET..SHEET_LEVEL_OFFSET + SHEET_JOB_COUNT]
+                        .to_vec(),
+                    equipment,
+                    gil: u32_at(body, SHEET_GIL_OFFSET)?,
+                    live: body[SHEET_LIVE_OFFSET] != 0,
+                    max_hp: u16_at(body, SHEET_MAX_HP_OFFSET)?,
+                    max_mp: u16_at(body, SHEET_MAX_MP_OFFSET)?,
+                    stats,
+                    bags: Vec::new(),
+                }),
+            })
+        }
+        KIND_BAG => {
+            let mut items = Vec::with_capacity(count);
+            for index in 0..count {
+                let at = BAG_FIRST_ENTRY + index * BAG_ENTRY_SIZE;
+                let entry = body.get(at..at + BAG_ENTRY_SIZE)?;
+                items.push(CompanionItem {
+                    slot: entry[0],
+                    item_id: u16_at(entry, 2)?,
+                    quantity: u16_at(entry, 4)?,
+                });
+            }
+            Some(CompanionUpdate::Bag {
+                char_id: u32_at(body, BAG_ID_OFFSET)?,
+                bag: CompanionBag {
+                    container: *body.get(BAG_CONTAINER_OFFSET)?,
+                    items,
+                },
+            })
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_request_has_the_line_of_the_server_module() {
+        assert_eq!(CompanionRequest::List.line(), "!!list");
+        assert_eq!(CompanionRequest::View { char_id: 7 }.line(), "!!view 7");
+        assert_eq!(
+            CompanionRequest::Summon { char_id: 12 }.line(),
+            "!!summon 12"
+        );
+        assert_eq!(CompanionRequest::Dismiss.line(), "!!dismiss");
+    }
+
+    #[test]
+    fn a_roster_gives_each_character_with_its_flags() {
+        let mut body = vec![0u8; ROSTER_FIRST_ENTRY + 2 * ROSTER_ENTRY_SIZE];
+        body[KIND_OFFSET] = KIND_ROSTER;
+        body[COUNT_OFFSET] = 2;
+        let first = ROSTER_FIRST_ENTRY;
+        body[first..first + 4].copy_from_slice(&5u32.to_le_bytes());
+        body[first + 4..first + 6].copy_from_slice(&100u16.to_le_bytes());
+        body[first + 6] = 3;
+        body[first + 7] = 1;
+        body[first + 10] = ROSTER_FLAG_YOU;
+        body[first + ROSTER_NAME_OFFSET..first + ROSTER_NAME_OFFSET + 6].copy_from_slice(b"Embers");
+        let second = first + ROSTER_ENTRY_SIZE;
+        body[second..second + 4].copy_from_slice(&2u32.to_le_bytes());
+        body[second + 6] = 1;
+        body[second + 7] = 20;
+        body[second + 8] = 3;
+        body[second + 9] = 10;
+        body[second + 10] = ROSTER_FLAG_WITH_YOU;
+        body[second + ROSTER_NAME_OFFSET..second + ROSTER_NAME_OFFSET + 6]
+            .copy_from_slice(b"Smokey");
+
+        let Some(CompanionUpdate::Roster { roster }) = decode(&body) else {
+            panic!("the body is a roster");
+        };
+        assert_eq!(roster.len(), 2);
+        assert_eq!(roster[0].name, "Embers");
+        assert_eq!(roster[0].zone, 100);
+        assert!(roster[0].is_you && !roster[0].with_you);
+        assert_eq!(roster[1].name, "Smokey");
+        assert_eq!((roster[1].main_job, roster[1].main_level), (1, 20));
+        assert_eq!((roster[1].sub_job, roster[1].sub_level), (3, 10));
+        assert!(roster[1].with_you && !roster[1].is_you);
+    }
+
+    #[test]
+    fn a_sheet_gives_the_jobs_the_equipment_and_the_gil() {
+        let mut body = vec![0u8; SHEET_SIZE];
+        body[KIND_OFFSET] = KIND_SHEET;
+        body[SHEET_ID_OFFSET..SHEET_ID_OFFSET + 4].copy_from_slice(&2u32.to_le_bytes());
+        body[SHEET_HP_OFFSET..SHEET_HP_OFFSET + 2].copy_from_slice(&127u16.to_le_bytes());
+        body[SHEET_JOBS_OFFSET] = 1;
+        body[SHEET_JOBS_OFFSET + 2] = 20;
+        body[SHEET_LEVEL_OFFSET + 1] = 20;
+        body[SHEET_LEVEL_OFFSET + 3] = 10;
+        body[SHEET_EQUIP_OFFSET..SHEET_EQUIP_OFFSET + 2].copy_from_slice(&16535u16.to_le_bytes());
+        body[SHEET_GIL_OFFSET..SHEET_GIL_OFFSET + 4].copy_from_slice(&70_000u32.to_le_bytes());
+        body[SHEET_LIVE_OFFSET] = 1;
+        body[SHEET_STATS_OFFSET..SHEET_STATS_OFFSET + 2].copy_from_slice(&33u16.to_le_bytes());
+
+        let Some(CompanionUpdate::Sheet { sheet }) = decode(&body) else {
+            panic!("the body is a sheet");
+        };
+        assert_eq!(sheet.char_id, 2);
+        assert_eq!(sheet.hp, 127);
+        assert_eq!((sheet.main_job, sheet.main_level), (1, 20));
+        assert_eq!(sheet.job_levels[1], 20);
+        assert_eq!(sheet.job_levels[3], 10);
+        assert_eq!(sheet.equipment[0], 16535);
+        assert_eq!(sheet.gil, 70_000);
+        assert!(sheet.live);
+        assert_eq!(sheet.stats[0], 33);
+    }
+
+    #[test]
+    fn a_bag_gives_its_items() {
+        let mut body = vec![0u8; BAG_FIRST_ENTRY + BAG_ENTRY_SIZE];
+        body[KIND_OFFSET] = KIND_BAG;
+        body[COUNT_OFFSET] = 1;
+        body[BAG_ID_OFFSET..BAG_ID_OFFSET + 4].copy_from_slice(&2u32.to_le_bytes());
+        body[BAG_CONTAINER_OFFSET] = 5;
+        body[BAG_FIRST_ENTRY] = 9;
+        body[BAG_FIRST_ENTRY + 2..BAG_FIRST_ENTRY + 4].copy_from_slice(&4112u16.to_le_bytes());
+        body[BAG_FIRST_ENTRY + 4..BAG_FIRST_ENTRY + 6].copy_from_slice(&12u16.to_le_bytes());
+
+        let Some(CompanionUpdate::Bag { char_id, bag }) = decode(&body) else {
+            panic!("the body is a bag");
+        };
+        assert_eq!(char_id, 2);
+        assert_eq!(bag.container, 5);
+        assert_eq!(
+            bag.items,
+            vec![CompanionItem {
+                slot: 9,
+                item_id: 4112,
+                quantity: 12
+            }]
+        );
+    }
+
+    #[test]
+    fn a_body_that_is_too_short_gives_nothing() {
+        assert_eq!(decode(&[]), None);
+        assert_eq!(decode(&[KIND_ROSTER, 3, 0, 0]), None);
+        assert_eq!(decode(&[KIND_SHEET, 0, 0, 0]), None);
+        assert_eq!(decode(&[KIND_BAG, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), None);
+        assert_eq!(decode(&[9, 0, 0, 0]), None);
+    }
+}

@@ -41,6 +41,7 @@ pub fn state_to_snapshot(s: &SessionState) -> wire::SceneSnapshot {
             .flatten()
             .map(treasure_slot_to_wire)
             .collect(),
+        companions: s.companions.clone(),
 
         status_icons: s.status_icons.clone(),
 

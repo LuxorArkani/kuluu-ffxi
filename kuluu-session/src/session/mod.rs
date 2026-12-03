@@ -1681,6 +1681,11 @@ fn handle_sub_packet(
                 let _ = event_tx.send(AgentEvent::Knockbacks { actor_id, hits });
             }
         }
+        crate::companion::ARKANUM_PACKET => {
+            if let Some(update) = crate::companion::decode(sub.data) {
+                let _ = event_tx.send(AgentEvent::Companion { update });
+            }
+        }
         s2c::ASSIST => {
             if let Ok(a) =
                 decode::Assist::decode(sub.data).inspect_err(|e| warn_decode_err(sub.opcode, e))
@@ -3287,6 +3292,17 @@ async fn keepalive_loop(
                     Some(AgentCommand::Disconnect) => {
                         let _ = event_tx.send(AgentEvent::Disconnected { reason: "agent requested disconnect".into() });
                         break;
+                    }
+                    Some(AgentCommand::Companion { request }) => {
+                        // The server module reads this line and does not show it to players.
+                        let payload = build_subpacket_chat(sub_seq, 0, &request.line());
+                        sub_seq = sub_seq.wrapping_add(1);
+                        if let Err(e) = map
+                            .send_encrypted(&payload, datagram_header_id(sub_seq), server_last_seq)
+                            .await
+                        {
+                            tracing::warn!(error = %e, "companion request send failed");
+                        }
                     }
                     Some(AgentCommand::SwapControl { char_id, name }) => {
                         // The server module reads this line and does not show it to players.

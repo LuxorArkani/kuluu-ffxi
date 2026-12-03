@@ -531,6 +531,13 @@ pub struct SessionState {
     #[serde(default)]
     pub treasure_pool: Vec<Option<TreasurePoolSlot>>,
 
+    /// Enhanced (Arkanum companions): the characters of the account, as the server module told.
+    #[serde(default)]
+    pub companions: kuluu_snapshot::CompanionBook,
+    /// The bags that came for a character whose sheet did not come yet.
+    #[serde(default)]
+    pub companion_bags: Vec<(u32, kuluu_snapshot::CompanionBag)>,
+
     pub diagnostics: Diagnostics,
 
     #[serde(default)]
@@ -2613,6 +2620,31 @@ impl SessionState {
                 self.character = Some(character.clone());
                 true
             }
+            AgentEvent::Companion { update } => {
+                use crate::companion::CompanionUpdate;
+                match update {
+                    CompanionUpdate::Roster { roster } => {
+                        self.companions.roster.clone_from(roster);
+                    }
+                    CompanionUpdate::Bag { char_id, bag } => {
+                        self.companion_bags.push((*char_id, bag.clone()));
+                    }
+                    CompanionUpdate::Sheet { sheet } => {
+                        let mut sheet = (**sheet).clone();
+                        let (own, rest): (Vec<_>, Vec<_>) =
+                            std::mem::take(&mut self.companion_bags)
+                                .into_iter()
+                                .partition(|(char_id, _)| *char_id == sheet.char_id);
+                        self.companion_bags = rest;
+                        sheet.bags = own.into_iter().map(|(_, bag)| bag).collect();
+                        self.companions
+                            .sheets
+                            .retain(|old| old.char_id != sheet.char_id);
+                        self.companions.sheets.push(sheet);
+                    }
+                }
+                true
+            }
             AgentEvent::MogHouse2fUnlockUpdated { unlocked } => {
                 let changed = self.mh_2f_unlocked != Some(*unlocked);
                 self.mh_2f_unlocked = Some(*unlocked);
@@ -3053,6 +3085,12 @@ pub enum AgentEvent {
     ControlSwapped {
         char_id: u32,
         character: String,
+    },
+
+    /// Enhanced (Arkanum companions): the server module told about the characters of the
+    /// account.
+    Companion {
+        update: crate::companion::CompanionUpdate,
     },
 
     MogHouse2fUnlockUpdated {
@@ -3787,6 +3825,12 @@ pub enum AgentCommand {
     SwapControl {
         char_id: u32,
         name: String,
+    },
+
+    /// Enhanced (Arkanum companions): ask the server module about the characters of the
+    /// account, or tell it which one is the companion.
+    Companion {
+        request: crate::companion::CompanionRequest,
     },
 
     SetFps {

@@ -291,7 +291,7 @@ const POSSESSIVES: [(&str, &str); 4] = [
 
 /// The names of the engine have no apostrophe and no space. A lower-case letter before a capital
 /// letter in one word is where the apostrophe goes, as in "San d'Oria" and "Pso'Xja".
-fn readable_name(name: &str) -> String {
+pub(crate) fn readable_name(name: &str) -> String {
     let mut out = String::with_capacity(name.len() + 2);
     let mut last = ' ';
     for letter in name.chars() {
