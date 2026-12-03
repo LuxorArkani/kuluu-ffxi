@@ -871,6 +871,37 @@ pub struct CompanionBook {
     /// can have only one, 5 a different player shares the pool, 6 the character answered before.
     #[serde(default)]
     pub loot_cause: u8,
+    /// The companions that come or go now.
+    #[serde(default)]
+    pub calls: Vec<CompanionCall>,
+    /// The number of calls that the server began.
+    #[serde(default)]
+    pub calls_begun: u32,
+    /// The last call that ended.
+    #[serde(default)]
+    pub call_end: CompanionCallEnd,
+}
+
+/// One companion that comes or goes.
+#[derive(Debug, Clone, Copy, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CompanionCall {
+    /// A different number for each call.
+    pub number: u32,
+    pub char_id: u32,
+    /// False for a companion that comes.
+    pub goes: bool,
+    pub total_ms: u32,
+}
+
+/// How a call ended.
+#[derive(Debug, Clone, Copy, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CompanionCallEnd {
+    /// The number of calls that ended.
+    pub count: u32,
+    pub char_id: u32,
+    /// 1 the call is done, 2 it stopped, 3 the character could not begin it.
+    pub state: u8,
+    pub goes: bool,
 }
 
 /// What one character answered for an item of the treasure pool.
@@ -3064,7 +3095,7 @@ mod tests {
         assert_eq!(got, want, "SceneSnapshot fields changed: additive-only, update this pin deliberately and rebuild relay consumers together");
     }
 
-    const SNAPSHOT_DEFAULT_POSTCARD_HEX: &str = "00000000000000000000000000000000191900000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
+    const SNAPSHOT_DEFAULT_POSTCARD_HEX: &str = "00000000000000000000000000000000191900000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
 
     /// Postcard is positional, not self-describing: field ORDER and TYPES are
     /// the wire format. Any reorder/retype (and any append) changes these

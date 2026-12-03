@@ -7,6 +7,7 @@
 mod action_bar;
 mod bag;
 mod book;
+mod calls;
 mod chat;
 mod companions;
 mod control;
@@ -283,6 +284,12 @@ fn main() -> Result<()> {
             .run_if(in_world)
             .after(chat::chat_input_system)
             .before(targeting::click_system),
+    );
+    app.add_systems(
+        Update,
+        (calls::update_calls, calls::vanish_system)
+            .chain()
+            .run_if(in_world),
     );
     app.add_systems(
         Update,

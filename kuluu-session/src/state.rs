@@ -1814,6 +1814,8 @@ impl SessionState {
                 // GP_CLI_COMMAND_AUC::validate gates on the zone's MISC_AH).
                 self.auction = AuctionState::default();
                 self.self_casting = None;
+                // The server ends each call when the player leaves the zone.
+                self.companions.calls.clear();
                 self.self_server_status = 0;
                 self.cs_mount_armed = false;
 
@@ -2731,6 +2733,37 @@ impl SessionState {
                     CompanionUpdate::Looted { cause, .. } => {
                         self.companions.loots = self.companions.loots.wrapping_add(1);
                         self.companions.loot_cause = *cause;
+                    }
+                    CompanionUpdate::Called {
+                        state,
+                        goes,
+                        char_id,
+                        total_ms,
+                    } => {
+                        let book = &mut self.companions;
+                        let running = |call: &kuluu_snapshot::CompanionCall| {
+                            call.char_id == *char_id && call.goes == *goes
+                        };
+                        if *state == crate::companion::CALL_STARTED {
+                            book.calls.retain(|call| !running(call));
+                            book.calls_begun = book.calls_begun.wrapping_add(1);
+                            book.calls.push(kuluu_snapshot::CompanionCall {
+                                number: book.calls_begun,
+                                char_id: *char_id,
+                                goes: *goes,
+                                total_ms: *total_ms,
+                            });
+                        } else {
+                            if *state != crate::companion::CALL_NOT_NOW {
+                                book.calls.retain(|call| !running(call));
+                            }
+                            book.call_end = kuluu_snapshot::CompanionCallEnd {
+                                count: book.call_end.count.wrapping_add(1),
+                                char_id: *char_id,
+                                state: *state,
+                                goes: *goes,
+                            };
+                        }
                     }
                 }
                 true

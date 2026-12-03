@@ -27,6 +27,16 @@ const KIND_CONTROL: u8 = 6;
 const KIND_GIVEN: u8 = 7;
 const KIND_ORDERED: u8 = 8;
 const KIND_LOOTED: u8 = 9;
+const KIND_CALLED: u8 = 10;
+
+const CALLED_STATE_OFFSET: usize = 2;
+const CALLED_WAY_OFFSET: usize = 3;
+const CALLED_ID_OFFSET: usize = 4;
+const CALLED_TIME_OFFSET: usize = 12;
+/// The state of a call that the server began.
+pub const CALL_STARTED: u8 = 0;
+/// The state of a call that could not begin. The call that runs goes on.
+pub const CALL_NOT_NOW: u8 = 3;
 
 const LOOTED_CAUSE_OFFSET: usize = 2;
 const LOOTED_ID_OFFSET: usize = 4;
@@ -241,6 +251,13 @@ pub enum CompanionUpdate {
         char_id: u32,
         slot: u8,
     },
+    /// A companion comes or goes. The server tells when the call starts and when it ends.
+    Called {
+        state: u8,
+        goes: bool,
+        char_id: u32,
+        total_ms: u32,
+    },
 }
 
 /// The answer of the server to a request for the control of a companion. The client stays in
@@ -410,6 +427,12 @@ pub fn decode(body: &[u8]) -> Option<CompanionUpdate> {
             cause: *body.get(LOOTED_CAUSE_OFFSET)?,
             char_id: u32_at(body, LOOTED_ID_OFFSET)?,
             slot: *body.get(LOOTED_SLOT_OFFSET)?,
+        }),
+        KIND_CALLED => Some(CompanionUpdate::Called {
+            state: *body.get(CALLED_STATE_OFFSET)?,
+            goes: *body.get(CALLED_WAY_OFFSET)? != 0,
+            char_id: u32_at(body, CALLED_ID_OFFSET)?,
+            total_ms: u32_at(body, CALLED_TIME_OFFSET)?,
         }),
         KIND_ACTIONS => {
             let mut actions = Vec::with_capacity(count);
@@ -730,12 +753,32 @@ mod tests {
     }
 
     #[test]
+    fn a_call_has_its_state_its_way_and_its_time() {
+        let mut body = vec![0u8; 16];
+        body[KIND_OFFSET] = KIND_CALLED;
+        body[CALLED_STATE_OFFSET] = 2;
+        body[CALLED_WAY_OFFSET] = 1;
+        body[CALLED_ID_OFFSET] = 5;
+        body[CALLED_TIME_OFFSET..CALLED_TIME_OFFSET + 4].copy_from_slice(&2000u32.to_le_bytes());
+        assert_eq!(
+            decode(&body),
+            Some(CompanionUpdate::Called {
+                state: 2,
+                goes: true,
+                char_id: 5,
+                total_ms: 2000
+            })
+        );
+    }
+
+    #[test]
     fn a_body_that_is_too_short_gives_nothing() {
         assert_eq!(decode(&[]), None);
         assert_eq!(decode(&[KIND_ROSTER, 3, 0, 0]), None);
         assert_eq!(decode(&[KIND_SHEET, 0, 0, 0]), None);
         assert_eq!(decode(&[KIND_BAG, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), None);
         assert_eq!(decode(&[KIND_LOOTED, 0, 0, 0]), None);
-        assert_eq!(decode(&[10, 0, 0, 0]), None);
+        assert_eq!(decode(&[KIND_CALLED, 1, 0, 0]), None);
+        assert_eq!(decode(&[11, 0, 0, 0]), None);
     }
 }

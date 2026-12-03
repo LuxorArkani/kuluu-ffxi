@@ -14,6 +14,7 @@ use kuluu_render::hud::action_bar::{
 use kuluu_render::hud::style::text_font;
 use kuluu_render::{MousePointer, SceneState};
 
+use crate::calls::{CallBar, CallFill, CallLabel};
 use crate::chat::Commander;
 use crate::ui::{palette, Movable, TextFocus, UiBlock, UnderPointer};
 
@@ -261,44 +262,8 @@ pub fn spawn_action_bar(mut commands: Commands) {
                 Pickable::IGNORE,
             ))
             .with_children(|above| {
-                above
-                    .spawn((
-                        CastBar,
-                        Node {
-                            display: Display::None,
-                            width: Val::Px(CAST_WIDTH_PX),
-                            height: Val::Px(CAST_HEIGHT_PX),
-                            border_radius: BorderRadius::all(Val::Px(CAST_RADIUS_PX)),
-                            overflow: Overflow::clip(),
-                            justify_content: JustifyContent::Center,
-                            align_items: AlignItems::Center,
-                            ..default()
-                        },
-                        BackgroundColor(palette::WELL),
-                        Pickable::IGNORE,
-                    ))
-                    .with_children(|cast| {
-                        cast.spawn((
-                            CastFill,
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: Val::Px(0.0),
-                                top: Val::Px(0.0),
-                                width: Val::Percent(0.0),
-                                height: Val::Percent(PERCENT_FULL),
-                                ..default()
-                            },
-                            BackgroundColor(CAST_FILL),
-                            Pickable::IGNORE,
-                        ));
-                        cast.spawn((
-                            CastLabel,
-                            Text::new(""),
-                            text_font(CAST_FONT_PX),
-                            TextColor(palette::TEXT),
-                            Pickable::IGNORE,
-                        ));
-                    });
+                spawn_time_bar(above, CallBar, CallFill, CallLabel);
+                spawn_time_bar(above, CastBar, CastFill, CastLabel);
                 above
                     .spawn((
                         Node {
@@ -703,6 +668,53 @@ pub fn update_action_bar(
     if let Ok(mut text) = tip_text.single_mut() {
         set_text(&mut text, hovered_label);
     }
+}
+
+/// A bar that fills while something takes time. It is hidden at the start.
+fn spawn_time_bar(
+    parent: &mut ChildSpawnerCommands,
+    bar: impl Component,
+    fill: impl Component,
+    label: impl Component,
+) {
+    parent
+        .spawn((
+            bar,
+            Node {
+                display: Display::None,
+                width: Val::Px(CAST_WIDTH_PX),
+                height: Val::Px(CAST_HEIGHT_PX),
+                border_radius: BorderRadius::all(Val::Px(CAST_RADIUS_PX)),
+                overflow: Overflow::clip(),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(palette::WELL),
+            Pickable::IGNORE,
+        ))
+        .with_children(|cast| {
+            cast.spawn((
+                fill,
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(0.0),
+                    top: Val::Px(0.0),
+                    width: Val::Percent(0.0),
+                    height: Val::Percent(PERCENT_FULL),
+                    ..default()
+                },
+                BackgroundColor(CAST_FILL),
+                Pickable::IGNORE,
+            ));
+            cast.spawn((
+                label,
+                Text::new(""),
+                text_font(CAST_FONT_PX),
+                TextColor(palette::TEXT),
+                Pickable::IGNORE,
+            ));
+        });
 }
 
 /// Fills the cast bar while the character casts a spell or uses an action.

@@ -6217,7 +6217,8 @@ pub fn tick_live_ffxi_actors(
         .snapshot
         .self_casting
         .as_ref()
-        .is_some_and(|c| !c.interrupted);
+        .is_some_and(|c| !c.interrupted)
+        || state.snapshot.companions.calls.iter().any(|c| !c.goes);
     let self_walking = self_move.walking(walk_mode.walking);
     let self_target_id = target.id;
     let (self_move_forward, self_move_strafe, self_move_moving, self_move_locked) = (
@@ -6430,7 +6431,11 @@ pub fn tick_live_ffxi_actors(
             // closed ⇒ Suppressed, otherwise Aiming.
             let look_state = look_at_gates::look_state_of(!look_at_suppressed, look.is_some());
 
-            if is_self && actor.action.map(|a| a.cast_pose).unwrap_or(false) && !self_casting {
+            // The snapshot can know of the cast some frames after the action event.
+            let settled = |a: &ActionPlayback| {
+                a.cast_pose && a.remaining < CAST_TIMEOUT_FRAMES - CAST_START_GRACE_FRAMES
+            };
+            if is_self && actor.action.as_ref().is_some_and(settled) && !self_casting {
                 actor.action = None;
                 actor.action_clips.clear();
             }
@@ -6474,6 +6479,8 @@ pub fn tick_live_ffxi_actors(
 }
 
 const CAST_TIMEOUT_FRAMES: f32 = 60.0 * FRAME_RATE;
+/// How long the self cast pose stays without a cast in the snapshot.
+const CAST_START_GRACE_FRAMES: f32 = 10.0;
 
 // The cast-motion clip keys on the retail spell DAT's magicType (research/xim
 // DatResource.kt::castSuffix), which splits enfeebling across white/black — unlike
