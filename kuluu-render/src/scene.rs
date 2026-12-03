@@ -494,8 +494,16 @@ pub fn sync_entities_system(
                 // player's own entity routinely arrives before it — every reader
                 // of this marker (camera, first-person, the self plate) would
                 // then treat the player as somebody else for the whole session.
-                if is_self && !queries.self_tagged.get(existing).unwrap_or(false) {
+                let tagged = queries.self_tagged.get(existing).unwrap_or(false);
+                if is_self && !tagged {
                     commands.entity(existing).insert(IsSelf);
+                }
+                // Enhanced (Arkanum companions): the player took control of a different
+                // character in the zone. The character before is now one more character.
+                if !is_self && tagged {
+                    commands
+                        .entity(existing)
+                        .remove::<(IsSelf, PrevRenderPos, CurrRenderPos)>();
                 }
             }
             None => {

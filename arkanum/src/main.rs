@@ -9,6 +9,7 @@ mod bag;
 mod book;
 mod chat;
 mod companions;
+mod control;
 mod defeat;
 mod dialogue;
 mod frames;
@@ -153,6 +154,7 @@ fn main() -> Result<()> {
         kuluu::view_native::command_surface::CommandSurface::from_dat_root(dat_root.as_deref()),
     ))
     .init_resource::<chat::Chat>()
+    .init_resource::<control::ControlAsk>()
     .insert_resource(login::GameFiles(dat_root.clone()))
     .insert_resource(login::Runtime(runtime))
     .insert_resource(login);
@@ -341,6 +343,8 @@ fn main() -> Result<()> {
         Update,
         (
             wheel_zoom_system,
+            control::control_keys_system.run_if(in_world),
+            control::control_glide_system,
             collision_bvh::build_zone_collision_bvh_system,
             camera_collision::resolve_camera
                 .before(kuluu_render::nameplate_billboard::update_nameplate_billboards_system),

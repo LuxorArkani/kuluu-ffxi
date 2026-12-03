@@ -274,6 +274,7 @@ impl<S: SceneSource + Resource + Component<Mutability = bevy::ecs::component::Mu
         app.init_resource::<SceneState>()
             .init_resource::<camera::CameraStepSmoothing>()
             .init_resource::<camera::AnchorFollow>()
+            .init_resource::<camera::AnchorShift>()
             // Read by sun_moon_system on every platform; only celestial_particles (native)
             // ever sets it true.
             .init_resource::<sun_moon::DatCelestials>()

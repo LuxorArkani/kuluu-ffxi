@@ -530,9 +530,16 @@ impl Reactor {
         }
 
         // The goal was that of the character that the player left.
-        if matches!(ev, AgentEvent::ControlSwapped { .. }) {
+        if let AgentEvent::ControlSwapped { enemy_id, .. } = ev {
             self.swap_until = Some(Instant::now() + SWAP_ADOPT_WINDOW);
-            self.goal = Goal::Idle;
+            // The new character keeps the fight that it has.
+            self.goal = match *enemy_id {
+                0 => Goal::Idle,
+                target_id => Goal::Engaged {
+                    target_id,
+                    attack_issued: true,
+                },
+            };
             out.push(AgentEvent::ReactorGoalChanged {
                 goal: snapshot_goal(&self.goal),
             });

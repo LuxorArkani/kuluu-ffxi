@@ -186,25 +186,22 @@ struct KeyItemTableFlags {
     look_flags: [u32; decode::ScenarioItem::WORDS],
 }
 
-/// The Say line that asks the Arkanum server module for the swap of control.
-const SWAP_REQUEST_LINE: &str = "!!swap";
+/// The Say line that asks the Arkanum server module for the control of a companion.
+const CONTROL_REQUEST_LINE: &str = "!!control";
+
+/// The session waits this long for the answer to a request for control.
+const CONTROL_ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 #[derive(Debug)]
 enum MapOutcome {
     Disconnected,
 
-    /// The player took control of the companion. The next map session is on the same
-    /// connection and in the same zone, as this character.
-    Swap {
-        char_id: u32,
-        name: String,
-        /// The names that the session knows. The zone is the same, so they stay correct.
-        names: std::collections::HashMap<u32, String>,
-    },
-
     Reconnect {
         new_addr: std::net::SocketAddr,
         via_zoneline: Option<u32>,
+        /// The character that the player took control of in this zone. The login to the next
+        /// zone names it.
+        control: Option<(u32, String)>,
     },
 }
 
@@ -339,7 +336,6 @@ pub async fn run(
         };
 
     let mut spawn_fallback: Option<Vec3> = None;
-    let mut carried_names: Option<std::collections::HashMap<u32, String>> = None;
     emit_stage(&event_tx, Stage::MapBootstrap);
     tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
     let mut map = MapClient::connect(server_addr, current_seed).await?;
@@ -353,7 +349,6 @@ pub async fn run(
             cert_sha256.clone(),
             iteration,
             spawn_fallback.take(),
-            carried_names.take(),
             &mut cmd_rx,
             &event_tx,
             spell_table.clone(),
@@ -362,33 +357,17 @@ pub async fn run(
 
         match outcome {
             MapOutcome::Disconnected => return Ok(()),
-            MapOutcome::Swap {
-                char_id,
-                name,
-                names,
-            } => {
-                carried_names = Some(names);
-                // The name lives as long as the session. A swap is rare, so the leak is small.
-                let name: &'static str = Box::leak(name.into_boxed_str());
-                bootstrap.char_id = char_id;
-                bootstrap.char_name = name;
-                // The key stays: the server keeps the connection and changes its character.
-                map.retarget(map.server_addr(), current_seed);
-                tracing::info!(
-                    char_id,
-                    name,
-                    "control swapped; zone-in repeated as the companion"
-                );
-                let _ = event_tx.send(AgentEvent::ControlSwapped {
-                    char_id,
-                    character: name.to_string(),
-                });
-                emit_stage(&event_tx, Stage::Zoning);
-            }
             MapOutcome::Reconnect {
                 new_addr,
                 via_zoneline,
+                control,
             } => {
+                if let Some((char_id, name)) = control {
+                    // The name lives as long as the session. A change of control is rare,
+                    // so the leak is small.
+                    bootstrap.char_id = char_id;
+                    bootstrap.char_name = Box::leak(name.into_boxed_str());
+                }
                 spawn_fallback = via_zoneline
                     .and_then(kuluu_nav::to_pos_for_line)
                     .map(|p| Vec3 {
@@ -435,7 +414,6 @@ async fn run_map_session(
     iteration: u32,
 
     spawn_fallback: Option<Vec3>,
-    carried_names: Option<std::collections::HashMap<u32, String>>,
     cmd_rx: &mut mpsc::Receiver<AgentCommand>,
     event_tx: &broadcast::Sender<AgentEvent>,
     spell_table: Option<std::sync::Arc<ffxi_dat::spell_info::SpellTable>>,
@@ -475,7 +453,7 @@ async fn run_map_session(
     // — including the bootstrap flood — releases through the same object.
     let mut cutscene = crate::event_dialog::CutsceneScope::default();
     let mut self_act_index: Option<u16> = None;
-    let mut name_cache: std::collections::HashMap<u32, String> = carried_names.unwrap_or_default();
+    let mut name_cache: std::collections::HashMap<u32, String> = Default::default();
 
     let mut target_cache: std::collections::HashMap<u16, u32> = Default::default();
 
@@ -2806,8 +2784,8 @@ async fn keepalive_loop(
     // fire it on the first tick after the event clears.
     mut group_list_deferred: bool,
     mut cutscene: crate::event_dialog::CutsceneScope,
-    self_char_id: u32,
-    character_name: String,
+    mut self_char_id: u32,
+    mut character_name: String,
     mut current_zone_id: u16,
     mut self_act_index: Option<u16>,
     cmd_rx: &mut mpsc::Receiver<AgentCommand>,
@@ -2864,7 +2842,10 @@ async fn keepalive_loop(
     let mut tick = tokio::time::interval(SESSION_TICK_PERIOD);
     tick.tick().await;
     let mut reconnect_addr: Option<std::net::SocketAddr> = None;
-    let mut swap_to: Option<(u32, String)> = None;
+    // The companion that the player asked for the control of, and the time of the request.
+    let mut pending_control: Option<(u32, String, std::time::Instant)> = None;
+    // The companion that the player took control of in this zone.
+    let mut control: Option<(u32, String)> = None;
 
     let mut reconnect_via_zoneline: Option<u32> = None;
     let mut terminal_disconnect = false;
@@ -2980,6 +2961,9 @@ async fn keepalive_loop(
                             let _ = event_tx.send(AgentEvent::PositionChanged { pos: self_pos });
                         }
                     }
+                    // The server gives the next packets of the client to the companion. A
+                    // position of the character before must not move the companion.
+                    Some(AgentCommand::Move { .. }) if pending_control.is_some() => {}
                     Some(AgentCommand::Move { x, y, z, heading }) => {
                         // Translation (not a turn-in-place) interrupts a spell in
                         // flight — retail cancels the cast when the caster moves.
@@ -3307,17 +3291,17 @@ async fn keepalive_loop(
                     Some(AgentCommand::SwapControl { char_id, name }) => {
                         // The server module reads this line and does not show it to players.
                         // The line names the companion that the player takes control of.
-                        let line = format!("{SWAP_REQUEST_LINE} {char_id}");
+                        let line = format!("{CONTROL_REQUEST_LINE} {char_id}");
                         let payload = build_subpacket_chat(sub_seq, 0, &line);
                         sub_seq = sub_seq.wrapping_add(1);
                         if let Err(e) = map
                             .send_encrypted(&payload, datagram_header_id(sub_seq), server_last_seq)
                             .await
                         {
-                            tracing::warn!(error = %e, "swap request send failed");
+                            tracing::warn!(error = %e, "control request send failed");
                         } else {
-                            swap_to = Some((char_id, name));
-                            break;
+                            tracing::info!(char_id, "control request sent");
+                            pending_control = Some((char_id, name, std::time::Instant::now()));
                         }
                     }
                     Some(AgentCommand::ReqLogout { kind }) => {
@@ -4545,6 +4529,13 @@ async fn keepalive_loop(
                 }
             }
             _ = tick.tick() => {
+                if pending_control
+                    .as_ref()
+                    .is_some_and(|(_, _, since)| since.elapsed() > CONTROL_ANSWER_TIMEOUT)
+                {
+                    tracing::warn!("no answer to the control request");
+                    pending_control = None;
+                }
 
                 // Carry a scene holding on a timed wait (0x1C/0x6F). Without
                 // this the VM runs a cutscene to its end in the tick the player
@@ -4882,6 +4873,7 @@ async fn keepalive_loop(
                 // clobbering whatever the operator set before the load.
                 let include_pos = enterzone_seen
                     && self_pos_seeded
+                    && pending_control.is_none()
                     && match last_move_emission {
                         None => true,
                         Some(t) => should_emit_pos(t.elapsed(), pos_delta, heading_changed),
@@ -5264,6 +5256,62 @@ async fn keepalive_loop(
                                 }
                             }
 
+                            if sub.opcode == crate::companion::ARKANUM_PACKET {
+                                if let Some(change) = crate::companion::decode_control(sub.data) {
+                                    let wanted = pending_control.take();
+                                    let name = wanted
+                                        .filter(|(id, ..)| change.changed && *id == change.char_id)
+                                        .map(|(_, name, _)| name);
+                                    let Some(name) = name else {
+                                        tracing::warn!(?change, "the server refused the control");
+                                        continue;
+                                    };
+                                    self_char_id = change.char_id;
+                                    character_name.clone_from(&name);
+                                    self_act_index = Some(change.act_index);
+                                    kind_cache.insert(change.char_id, EntityKind::Pc);
+                                    self_pos = Position {
+                                        pos: Vec3 {
+                                            x: change.pos[0],
+                                            y: change.pos[1],
+                                            z: change.pos[2],
+                                        },
+                                        heading: change.heading,
+                                        ..self_pos
+                                    };
+                                    last_keepalive_pos = self_pos.pos;
+                                    last_emitted_pos = self_pos.pos;
+                                    last_emitted_heading = self_pos.heading;
+                                    last_move_emission = Some(std::time::Instant::now());
+                                    rubber_band_target = None;
+                                    // This state was that of the character before.
+                                    cast_in_flight = None;
+                                    is_healing = false;
+                                    self_face_target = 0;
+                                    inv_mirror.clear();
+                                    spell_recast_until.clear();
+                                    dialog_session = crate::event_dialog::DialogSession::new(
+                                        npc_name_resolver.root.clone(),
+                                        character_name.clone(),
+                                    );
+                                    control = Some((change.char_id, name.clone()));
+                                    tracing::info!(
+                                        char_id = change.char_id,
+                                        name,
+                                        enemy_id = change.enemy_id,
+                                        "control changed in the zone"
+                                    );
+                                    let _ = event_tx.send(AgentEvent::ControlSwapped {
+                                        char_id: change.char_id,
+                                        character: name,
+                                        enemy_id: change.enemy_id,
+                                    });
+                                    let _ = event_tx
+                                        .send(AgentEvent::PositionChanged { pos: self_pos });
+                                    continue;
+                                }
+                            }
+
                             let prev_self_pos = self_pos.pos;
                             let seeded_before = self_pos_seeded;
                             handle_sub_packet(
@@ -5424,16 +5472,11 @@ async fn keepalive_loop(
         &event_tx,
     );
 
-    if let Some((char_id, name)) = swap_to {
-        Ok(MapOutcome::Swap {
-            char_id,
-            name,
-            names: name_cache,
-        })
-    } else if let Some(addr) = reconnect_addr {
+    if let Some(addr) = reconnect_addr {
         Ok(MapOutcome::Reconnect {
             new_addr: addr,
             via_zoneline: reconnect_via_zoneline,
+            control,
         })
     } else {
         Ok(MapOutcome::Disconnected)

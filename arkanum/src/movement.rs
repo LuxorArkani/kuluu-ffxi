@@ -102,6 +102,7 @@ pub fn move_self_system(
     cmd_tx: Option<Res<CommandTx>>,
     mut prediction: ResMut<LocalPlayerPrediction>,
     mut intent: ResMut<SelfMoveIntent>,
+    ask: Res<crate::control::ControlAsk>,
     mut mover: Local<Mover>,
 ) {
     *intent = SelfMoveIntent::default();
@@ -151,7 +152,11 @@ pub fn move_self_system(
     let dt = time.delta_secs();
 
     // The keys go to the text box while the player types. The mouse run does not stop.
-    let (forward, sideways) = if !focus.world_has_keys() {
+    // The character does not move while the server changes the control: the server gives the
+    // next position of the client to the new character.
+    let (forward, sideways) = if ask.pending() {
+        (0.0, 0.0)
+    } else if !focus.world_has_keys() {
         move_axes(&ButtonInput::default(), &pointer)
     } else {
         move_axes(&keys, &pointer)

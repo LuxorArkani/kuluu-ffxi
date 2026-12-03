@@ -1620,6 +1620,41 @@ pub struct PartyMember {
 const CHAT_HISTORY_CAP: usize = 256;
 
 impl SessionState {
+    /// Drops the data that only the character of the player has. After a change of control in
+    /// the zone, the server sends this data again for the new character.
+    fn forget_own_data(&mut self) {
+        self.inventory = Default::default();
+        self.equipment = Default::default();
+        self.status_icons.clear();
+        self.status_icon_expiries.clear();
+        self.ability_recasts.clear();
+        self.spell_recasts.clear();
+        self.char_stats = None;
+        self.spells_known.clear();
+        self.job_abilities_known.clear();
+        self.weaponskills_known.clear();
+        self.pet_abilities_known.clear();
+        self.key_items.clear();
+        self.key_items_seen.clear();
+        self.skills.clear();
+        self.job_info = None;
+        self.self_pet_targid = None;
+        self.self_fishing = None;
+        self.self_server_status = 0;
+        self.self_mount_id = 0;
+        self.self_look = None;
+        self.self_casting = None;
+        self.dialog = None;
+        self.shop = None;
+        self.logout_countdown = None;
+        self.death_homepoint_secs = None;
+        self.death_menu_offer = None;
+        self.check_result = None;
+        self.check_message = None;
+    }
+}
+
+impl SessionState {
     /// The one append path for chat, so `chat_dropped` cannot drift from the
     /// evictions that make it true.
     /// The server gives a chat line no time, so the line takes the local time it comes.
@@ -2632,9 +2667,12 @@ impl SessionState {
                 self.party_invite.clone_from(invite);
                 changed
             }
-            AgentEvent::ControlSwapped { char_id, character } => {
+            AgentEvent::ControlSwapped {
+                char_id, character, ..
+            } => {
                 self.char_id = Some(*char_id);
                 self.character = Some(character.clone());
+                self.forget_own_data();
                 true
             }
             AgentEvent::Companion { update } => {
@@ -3118,10 +3156,13 @@ pub enum AgentEvent {
         invite: Option<PartyInvite>,
     },
 
-    /// Enhanced (Arkanum companion experiment): the session now plays this character.
+    /// Enhanced (Arkanum companions): the session now plays this character, in the same zone.
     ControlSwapped {
         char_id: u32,
         character: String,
+        /// The enemy that the character fights. 0 when it does not fight.
+        #[serde(default)]
+        enemy_id: u32,
     },
 
     /// Enhanced (Arkanum companions): the server module told about the characters of the
@@ -3856,9 +3897,8 @@ pub enum AgentCommand {
 
     ReturnToHomePoint,
 
-    /// Enhanced (Arkanum companion experiment): take control of the companion character. The
-    /// session asks the server for the swap and then logs in to the zone again as that
-    /// character, on the same connection.
+    /// Enhanced (Arkanum companions): take control of the companion character. The session
+    /// asks the server and stays in the zone. The answer of the server changes the character.
     SwapControl {
         char_id: u32,
         name: String,

@@ -253,9 +253,10 @@ const TURN_OWED_SETTLED_RAD: f32 = 1e-3;
 /// stays centered and rotation orbits the focus; with the spring off the eye
 /// sits on the leash's goal and this reduces to the plain centered behavior.
 pub fn resolve_camera(
-    (mode, bearing_hold): (
+    (mode, bearing_hold, anchor_shift): (
         Res<CameraMode>,
         Option<Res<kuluu_render::camera::ChaseBearingHold>>,
+        Option<Res<kuluu_render::camera::AnchorShift>>,
     ),
     settings: Res<kuluu_render::GraphicsSettings>,
     mut chase: ResMut<ChaseCamera>,
@@ -318,7 +319,7 @@ pub fn resolve_camera(
         chase.synced_initial = true;
     }
 
-    let player_pos = self_t.translation;
+    let player_pos = self_t.translation + anchor_shift.map_or(Vec3::ZERO, |shift| shift.0);
     let anchor_y = Vec3::Y * (third_person_anchor_y(baked) - step.offset);
     let pivot_y = player_pos.y + anchor_y.y;
     let pivot_xz = Vec2::new(player_pos.x, player_pos.z);

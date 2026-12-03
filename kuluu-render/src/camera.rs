@@ -41,6 +41,12 @@ pub struct AnchorFollow {
     pub pos: Option<Vec3>,
 }
 
+/// Enhanced (Arkanum companions): the chase camera looks at the character plus this offset.
+/// The front end moves the offset to zero when the player takes control of a different
+/// character, so the camera goes from one character to the next and does not jump.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq)]
+pub struct AnchorShift(pub Vec3);
+
 pub fn reset_camera_follow(
     mut follow: ResMut<AnchorFollow>,
     mut step: ResMut<CameraStepSmoothing>,

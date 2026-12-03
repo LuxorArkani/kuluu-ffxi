@@ -23,6 +23,14 @@ const KIND_SHEET: u8 = 2;
 const KIND_BAG: u8 = 3;
 const KIND_RULES: u8 = 4;
 const KIND_ACTIONS: u8 = 5;
+const KIND_CONTROL: u8 = 6;
+
+const CONTROL_ID_OFFSET: usize = 4;
+const CONTROL_OLD_ID_OFFSET: usize = 8;
+const CONTROL_INDEX_OFFSET: usize = 12;
+const CONTROL_HEADING_OFFSET: usize = 14;
+const CONTROL_ENEMY_OFFSET: usize = 16;
+const CONTROL_POSITION_OFFSET: usize = 20;
 
 const ROSTER_FIRST_ENTRY: usize = 4;
 const ROSTER_ENTRY_SIZE: usize = 28;
@@ -139,6 +147,49 @@ pub enum CompanionUpdate {
         part: u8,
         actions: Vec<CompanionAction>,
     },
+}
+
+/// The answer of the server to a request for the control of a companion. The client stays in
+/// the zone: only the character that it controls changes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ControlChange {
+    /// False when the server refused. `char_id` is then the character that the client has.
+    pub changed: bool,
+    /// The character that the client controls now.
+    pub char_id: u32,
+    /// The character that the client controlled before.
+    pub old_id: u32,
+    /// The zone index of the character.
+    pub act_index: u16,
+    pub heading: u8,
+    /// The enemy that the character fights. 0 when it does not fight.
+    pub enemy_id: u32,
+    /// The position in the axes of the client: x, y, and z up.
+    pub pos: [f32; 3],
+}
+
+/// Reads the answer to a request for control. Each other kind of the packet gives `None`.
+pub fn decode_control(body: &[u8]) -> Option<ControlChange> {
+    if *body.get(KIND_OFFSET)? != KIND_CONTROL {
+        return None;
+    }
+    // The server gives the position with y up.
+    let x = f32_at(body, CONTROL_POSITION_OFFSET)?;
+    let up = f32_at(body, CONTROL_POSITION_OFFSET + 4)?;
+    let y = f32_at(body, CONTROL_POSITION_OFFSET + 8)?;
+    Some(ControlChange {
+        changed: *body.get(COUNT_OFFSET)? != 0,
+        char_id: u32_at(body, CONTROL_ID_OFFSET)?,
+        old_id: u32_at(body, CONTROL_OLD_ID_OFFSET)?,
+        act_index: u16_at(body, CONTROL_INDEX_OFFSET)?,
+        heading: *body.get(CONTROL_HEADING_OFFSET)?,
+        enemy_id: u32_at(body, CONTROL_ENEMY_OFFSET)?,
+        pos: [x, y, up],
+    })
+}
+
+fn f32_at(body: &[u8], at: usize) -> Option<f32> {
+    Some(f32::from_le_bytes(body.get(at..at + 4)?.try_into().ok()?))
 }
 
 fn u16_at(body: &[u8], at: usize) -> Option<u16> {
@@ -275,6 +326,38 @@ pub fn decode(body: &[u8]) -> Option<CompanionUpdate> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_answer_to_a_control_request_gives_the_new_character() {
+        let mut body = vec![0u8; 32];
+        body[KIND_OFFSET] = KIND_CONTROL;
+        body[COUNT_OFFSET] = 1;
+        body[CONTROL_ID_OFFSET..CONTROL_ID_OFFSET + 4].copy_from_slice(&5u32.to_le_bytes());
+        body[CONTROL_OLD_ID_OFFSET..CONTROL_OLD_ID_OFFSET + 4].copy_from_slice(&2u32.to_le_bytes());
+        body[CONTROL_INDEX_OFFSET..CONTROL_INDEX_OFFSET + 2]
+            .copy_from_slice(&1025u16.to_le_bytes());
+        body[CONTROL_HEADING_OFFSET] = 64;
+        body[CONTROL_ENEMY_OFFSET..CONTROL_ENEMY_OFFSET + 4].copy_from_slice(&77u32.to_le_bytes());
+        for (place, value) in [1.0f32, -3.0, 2.0].into_iter().enumerate() {
+            let at = CONTROL_POSITION_OFFSET + place * 4;
+            body[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        assert_eq!(
+            decode_control(&body),
+            Some(ControlChange {
+                changed: true,
+                char_id: 5,
+                old_id: 2,
+                act_index: 1025,
+                heading: 64,
+                enemy_id: 77,
+                pos: [1.0, 2.0, -3.0],
+            })
+        );
+        assert_eq!(decode(&body), None);
+        body[KIND_OFFSET] = KIND_ROSTER;
+        assert_eq!(decode_control(&body), None);
+    }
 
     #[test]
     fn each_request_has_the_line_of_the_server_module() {

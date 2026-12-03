@@ -278,8 +278,8 @@ pub struct SwapWatch {
     adopt_until: Option<f64>,
 }
 
-/// After a swap of control, the old target is wrong: it was the target of the character that the
-/// player left. The target becomes the enemy that the new character fights, or nothing.
+/// After a change of control, the target becomes the enemy that the new character fights. With
+/// no fight the target stays, so the player can act on it at once.
 pub fn swap_target_system(
     scene: Res<SceneState>,
     time: Res<Time<Real>>,
@@ -290,7 +290,9 @@ pub fn swap_target_system(
     let now = time.elapsed_secs_f64();
     if watch.own != snap.self_char_id {
         if watch.own.is_some() && snap.self_char_id.is_some() {
-            target.id = None;
+            if target.id == snap.self_char_id {
+                target.id = None;
+            }
             watch.adopt_until = Some(now + SWAP_ADOPT_SECS);
         }
         watch.own = snap.self_char_id;
@@ -302,14 +304,12 @@ pub fn swap_target_system(
         watch.adopt_until = None;
         return;
     }
-    // The list of entities is empty for a moment after the swap, and the program drops a target
-    // that is not in the list. Set the target again until the wait is done.
     let Some(enemy) = engaged(snap) else {
         return;
     };
-    let in_view = snap.entities.iter().any(|e| e.id == enemy);
-    if in_view && target.id != Some(enemy) {
+    if snap.entities.iter().any(|e| e.id == enemy) {
         target.id = Some(enemy);
+        watch.adopt_until = None;
     }
 }
 

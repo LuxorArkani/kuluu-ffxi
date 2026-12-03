@@ -255,7 +255,7 @@ fn entries(snap: &SceneSnapshot, id: u32) -> Vec<Act> {
     }
 }
 
-fn name_of(snap: &SceneSnapshot, id: u32) -> Option<String> {
+pub(crate) fn name_of(snap: &SceneSnapshot, id: u32) -> Option<String> {
     snap.entities
         .iter()
         .find(|entity| entity.id == id)
@@ -301,19 +301,6 @@ fn command(snap: &SceneSnapshot, act: Act, subject: &Subject) -> Option<AgentCom
     Some(AgentCommand::Party { op })
 }
 
-/// The first member of the party that is not the character of the player.
-fn first_other_member(snap: &SceneSnapshot) -> Option<Subject> {
-    snap.party
-        .iter()
-        .find(|member| member.id != 0 && Some(member.id) != snap.self_char_id)
-        .and_then(|member| {
-            Some(Subject {
-                id: member.id,
-                name: name_of(snap, member.id)?,
-            })
-        })
-}
-
 /// The invitation that waits for an answer.
 fn pending_invite<'a>(
     snap: &'a SceneSnapshot,
@@ -356,14 +343,6 @@ pub fn party_input_system(
     let right = mouse.just_released(MouseButton::Right)
         && !pointer.right_dragged
         && !pointer.right_drag_ended;
-
-    if focus.world_has_keys() && keys.just_pressed(KeyCode::F2) {
-        if let Some(subject) = first_other_member(snap) {
-            if let Some(command) = command(snap, Act::Control, &subject) {
-                send(command);
-            }
-        }
-    }
 
     if let Some(id) = next.request.take() {
         let cursor = window

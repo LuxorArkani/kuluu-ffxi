@@ -378,19 +378,20 @@ pub fn update_frame_icons(
     }
 }
 
-/// The members that the rows show: the character, then the other members of its party.
-fn shown_members(snap: &SceneSnapshot) -> Vec<&PartyMember> {
+/// The members that the rows show: the members of the party of the character. The order does
+/// not change when the player takes control of a different member.
+pub(crate) fn shown_members(snap: &SceneSnapshot) -> Vec<&PartyMember> {
     let Some(me) = resolve_self(&snap.party, snap.self_char_id) else {
         return Vec::new();
     };
-    std::iter::once(me)
-        .chain(
-            snap.party
-                .iter()
-                .filter(|m| m.id != me.id && m.party_no == me.party_no),
-        )
-        .take(MAX_ROWS)
-        .collect()
+    let mut shown: Vec<&PartyMember> = snap
+        .party
+        .iter()
+        .filter(|m| m.party_no == me.party_no)
+        .collect();
+    shown.sort_by_key(|m| m.id);
+    shown.truncate(MAX_ROWS);
+    shown
 }
 
 fn member_name<'a>(member: &'a PartyMember, snap: &'a SceneSnapshot) -> &'a str {
@@ -487,7 +488,9 @@ pub fn update_frames(
             ""
         };
         set_text(&mut text, format!("{mark}{}", member_name(member, snap)));
-        let wanted = if here(member) {
+        let wanted = if own(member) && shown.len() > 1 {
+            palette::NOTICE
+        } else if here(member) {
             palette::TEXT
         } else {
             palette::MUTED
@@ -623,14 +626,14 @@ mod tests {
     }
 
     #[test]
-    fn the_character_is_the_first_row_and_other_parties_are_not_shown() {
+    fn the_rows_keep_their_order_and_other_parties_are_not_shown() {
         let snap = SceneSnapshot {
             self_char_id: Some(2),
             party: vec![member(1, 0), member(2, 0), member(3, 1)],
             ..default()
         };
         let ids: Vec<u32> = shown_members(&snap).iter().map(|m| m.id).collect();
-        assert_eq!(ids, vec![2, 1]);
+        assert_eq!(ids, vec![1, 2]);
     }
 
     #[test]
