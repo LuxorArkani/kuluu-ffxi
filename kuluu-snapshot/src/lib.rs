@@ -863,6 +863,22 @@ pub struct CompanionBook {
     /// can not do it now, 3 it can not attack that enemy, 4 it has all of its HP and MP.
     #[serde(default)]
     pub order_cause: u8,
+    /// The number of answers of the server to a request about an item of the treasure pool.
+    #[serde(default)]
+    pub loots: u32,
+    /// The cause of the last answer: 0 the server did it, 1 the character is not with the player,
+    /// 2 the item is gone, 3 the bag of the character is full, 4 the character has the item and
+    /// can have only one, 5 a different player shares the pool, 6 the character answered before.
+    #[serde(default)]
+    pub loot_cause: u8,
+}
+
+/// What one character answered for an item of the treasure pool.
+#[derive(Debug, Clone, Copy, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct TreasureAnswer {
+    pub char_id: u32,
+    /// 0 when the character passed.
+    pub lot: u16,
 }
 
 /// One occupied treasure-pool slot, as the pool panel renders it.
@@ -877,6 +893,9 @@ pub struct TreasurePoolSlot {
     pub own_lot: Option<u16>,
     pub winner: Option<String>,
     pub winner_lot: u16,
+    /// The answers that the client saw, one for each character at most.
+    #[serde(default)]
+    pub answers: Vec<TreasureAnswer>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -3045,7 +3064,7 @@ mod tests {
         assert_eq!(got, want, "SceneSnapshot fields changed: additive-only, update this pin deliberately and rebuild relay consumers together");
     }
 
-    const SNAPSHOT_DEFAULT_POSTCARD_HEX: &str = "0000000000000000000000000000000019190000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
+    const SNAPSHOT_DEFAULT_POSTCARD_HEX: &str = "00000000000000000000000000000000191900000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
 
     /// Postcard is positional, not self-describing: field ORDER and TYPES are
     /// the wire format. Any reorder/retype (and any append) changes these

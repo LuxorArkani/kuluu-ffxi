@@ -893,6 +893,7 @@ fn treasure_slot_to_wire(s: &crate::state::TreasurePoolSlot) -> wire::TreasurePo
         own_lot: s.own_lot,
         winner: s.winner.clone(),
         winner_lot: s.winner_lot,
+        answers: s.answers.clone(),
     }
 }
 

@@ -294,6 +294,9 @@ pub struct TreasurePoolSlot {
     pub own_lot: Option<u16>,
     pub winner: Option<String>,
     pub winner_lot: u16,
+    /// The answers that the client saw, one for each character at most.
+    #[serde(default)]
+    pub answers: Vec<kuluu_snapshot::TreasureAnswer>,
 }
 
 impl ChatLine {
@@ -2724,6 +2727,10 @@ impl SessionState {
                     CompanionUpdate::Ordered { cause, .. } => {
                         self.companions.orders = self.companions.orders.wrapping_add(1);
                         self.companions.order_cause = *cause;
+                    }
+                    CompanionUpdate::Looted { cause, .. } => {
+                        self.companions.loots = self.companions.loots.wrapping_add(1);
+                        self.companions.loot_cause = *cause;
                     }
                 }
                 true

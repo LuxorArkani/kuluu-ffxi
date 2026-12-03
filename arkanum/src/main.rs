@@ -192,7 +192,7 @@ fn main() -> Result<()> {
         .init_resource::<sheet::SheetUi>()
         .init_resource::<companions::CompanionsUi>()
         .init_resource::<rules::RulesUi>()
-        .init_resource::<loot::Answered>()
+        .init_resource::<loot::SharedPool>()
         .init_resource::<menu::GameMenu>();
     kuluu::view_native::action_bar::register_store(&mut app);
 

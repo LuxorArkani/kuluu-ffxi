@@ -6,6 +6,7 @@
 //! name its own coloured span.
 
 use ffxi_proto::decode::{TrophyEntryKind, TrophyJudge, TrophyList, TrophySolution};
+use kuluu_snapshot::TreasureAnswer;
 use tokio::sync::broadcast;
 
 use crate::state::{
@@ -107,6 +108,17 @@ pub(super) fn handle_trophy_list(
     }
 
     if t.is_gil_only() {
+        // LSB replays the whole pool to a member that comes in, and an empty slot has no item and
+        // no gil. The client can have an item there from before a change of control.
+        if t.gold == 0 && t.entry != TrophyEntryKind::None {
+            let gone = pool
+                .slots
+                .get_mut(t.slot as usize)
+                .and_then(|slot| slot.take());
+            if gone.is_some() {
+                let _ = event_tx.send(AgentEvent::TreasurePoolCleared { slot: t.slot });
+            }
+        }
         return;
     }
 
@@ -136,6 +148,20 @@ pub(super) fn handle_trophy_list(
         emit(event_tx, sysmes, index, &params);
     }
 
+    // A replay of an item that the client knows has no dropper, no best lot and no answers.
+    let known = pool
+        .get(t.slot)
+        .filter(|known| known.item_id == t.item_no && known.start_time == t.start_time);
+    let answers = known.map(|known| known.answers.clone()).unwrap_or_default();
+    let dropper = match known {
+        Some(known) if dropper.is_empty() => known.dropper.clone(),
+        _ => dropper,
+    };
+    let (winner, winner_lot) = match (&t.loot_act_name, known) {
+        (None, Some(known)) => (known.winner.clone(), known.winner_lot),
+        _ => (t.loot_act_name.clone(), t.loot_point),
+    };
+
     let slot = TreasurePoolSlot {
         slot: t.slot,
         item_id: t.item_no,
@@ -145,8 +171,9 @@ pub(super) fn handle_trophy_list(
         start_time: t.start_time,
         own_entry: entry_to_state(t.entry),
         own_lot: t.own_lot,
-        winner: t.loot_act_name.clone(),
-        winner_lot: t.loot_point,
+        winner,
+        winner_lot,
+        answers,
     };
     if let Some(dest) = pool.slots.get_mut(t.slot as usize) {
         *dest = Some(slot.clone());
@@ -184,6 +211,7 @@ pub(super) fn handle_trophy_solution(
                 if t.entry_lotted {
                     s.own_entry = TreasureEntry::Lotted;
                 }
+                note_answer(&mut s.answers, &t);
                 let updated = s.clone();
                 let _ = event_tx.send(AgentEvent::TreasurePoolUpdated {
                     slot: Box::new(updated),
@@ -223,6 +251,21 @@ pub(super) fn handle_trophy_solution(
         *dest = None;
     }
     let _ = event_tx.send(AgentEvent::TreasurePoolCleared { slot: t.slot });
+}
+
+/// Keeps the answer that the packet reports. A pass has a lot of -1 (LSB `PassedLot`).
+fn note_answer(answers: &mut Vec<TreasureAnswer>, t: &TrophySolution) {
+    if t.entry_unique_no == 0 {
+        return;
+    }
+    let answer = TreasureAnswer {
+        char_id: t.entry_unique_no,
+        lot: t.entry_point.max(0) as u16,
+    };
+    match answers.iter_mut().find(|a| a.char_id == answer.char_id) {
+        Some(known) => *known = answer,
+        None => answers.push(answer),
+    }
 }
 
 /// Retail prints the roll a player cast; passes are silent. Under a Won verdict
@@ -348,6 +391,55 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].text, "first");
         assert_eq!(lines[1].text, "second");
+    }
+
+    const ITEM: u16 = 4509;
+    const SLOT: u8 = 3;
+    const START: u32 = 9000;
+
+    fn list(item: u16, replay: bool) -> Vec<u8> {
+        let mut body = vec![0u8; TrophyList::SIZE];
+        body[0] = 1;
+        body[12..14].copy_from_slice(&item.to_le_bytes());
+        body[16] = SLOT;
+        body[17] = u8::from(replay);
+        body[20..24].copy_from_slice(&START.to_le_bytes());
+        body
+    }
+
+    fn answer(char_id: u32, point: i16) -> Vec<u8> {
+        let mut body = vec![0u8; TrophySolution::SIZE];
+        body[4..8].copy_from_slice(&char_id.to_le_bytes());
+        body[14..16].copy_from_slice(&point.to_le_bytes());
+        body[16] = SLOT;
+        body
+    }
+
+    #[test]
+    fn each_character_has_its_own_answer_and_a_replay_keeps_them() {
+        const FIRST: u32 = 2;
+        const SECOND: u32 = 5;
+        let (events, _keep) = broadcast::channel(16);
+        let mut texts = SysMesResolver::new(None);
+        let mut pool = TreasurePool::default();
+        let names = std::collections::HashMap::new();
+        let mut show = |pool: &mut TreasurePool, body: &[u8]| {
+            handle_trophy_list(body, &events, &mut texts, pool, &names, "Smokey")
+        };
+        show(&mut pool, &list(ITEM, false));
+        let mut texts = SysMesResolver::new(None);
+        handle_trophy_solution(&answer(FIRST, 700), &events, &mut texts, &mut pool);
+        handle_trophy_solution(&answer(SECOND, -1), &events, &mut texts, &mut pool);
+        show(&mut pool, &list(ITEM, true));
+        let wanted =
+            [(FIRST, 700), (SECOND, 0)].map(|(char_id, lot)| TreasureAnswer { char_id, lot });
+        assert_eq!(pool.get(SLOT).unwrap().answers, wanted);
+
+        handle_trophy_solution(&answer(FIRST, -1), &events, &mut texts, &mut pool);
+        assert_eq!(pool.get(SLOT).unwrap().answers[0].lot, 0);
+
+        show(&mut pool, &list(0, true));
+        assert!(pool.get(SLOT).is_none(), "a replay empties the slot");
     }
 
     #[test]

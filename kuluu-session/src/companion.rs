@@ -26,6 +26,11 @@ const KIND_ACTIONS: u8 = 5;
 const KIND_CONTROL: u8 = 6;
 const KIND_GIVEN: u8 = 7;
 const KIND_ORDERED: u8 = 8;
+const KIND_LOOTED: u8 = 9;
+
+const LOOTED_CAUSE_OFFSET: usize = 2;
+const LOOTED_ID_OFFSET: usize = 4;
+const LOOTED_SLOT_OFFSET: usize = 8;
 
 const ORDERED_CAUSE_OFFSET: usize = 2;
 const ORDERED_ID_OFFSET: usize = 4;
@@ -92,6 +97,17 @@ pub enum CompanionOrder {
     Stop = 5,
 }
 
+/// What one character does with an item of the treasure pool. The number is that of the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LootAction {
+    /// The character gets the item. The server does it only when no different player shares the
+    /// pool.
+    Assign = 0,
+    Lot = 1,
+    Pass = 2,
+}
+
 /// What the player asks of the server module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "request", rename_all = "snake_case")]
@@ -126,6 +142,12 @@ pub enum CompanionRequest {
         char_id: u32,
         order: CompanionOrder,
         enemy: u32,
+    },
+    /// One item of the treasure pool, for one character of the team.
+    Loot {
+        char_id: u32,
+        action: LootAction,
+        slot: u8,
     },
 }
 
@@ -166,6 +188,11 @@ impl CompanionRequest {
                 order,
                 enemy,
             } => format!("!!order {char_id} {} {enemy}", *order as u8),
+            CompanionRequest::Loot {
+                char_id,
+                action,
+                slot,
+            } => format!("!!loot {char_id} {} {slot}", *action as u8),
         }
     }
 }
@@ -206,6 +233,13 @@ pub enum CompanionUpdate {
     Ordered {
         cause: u8,
         char_id: u32,
+    },
+    /// The answer to a request about an item of the treasure pool. Cause 0 is a request that the
+    /// server did.
+    Looted {
+        cause: u8,
+        char_id: u32,
+        slot: u8,
     },
 }
 
@@ -371,6 +405,11 @@ pub fn decode(body: &[u8]) -> Option<CompanionUpdate> {
         KIND_ORDERED => Some(CompanionUpdate::Ordered {
             cause: *body.get(ORDERED_CAUSE_OFFSET)?,
             char_id: u32_at(body, ORDERED_ID_OFFSET)?,
+        }),
+        KIND_LOOTED => Some(CompanionUpdate::Looted {
+            cause: *body.get(LOOTED_CAUSE_OFFSET)?,
+            char_id: u32_at(body, LOOTED_ID_OFFSET)?,
+            slot: *body.get(LOOTED_SLOT_OFFSET)?,
         }),
         KIND_ACTIONS => {
             let mut actions = Vec::with_capacity(count);
@@ -668,11 +707,35 @@ mod tests {
     }
 
     #[test]
+    fn the_loot_line_and_its_answer() {
+        let loot = CompanionRequest::Loot {
+            char_id: 5,
+            action: LootAction::Pass,
+            slot: 3,
+        };
+        assert_eq!(loot.line(), "!!loot 5 2 3");
+        let mut body = vec![0u8; 12];
+        body[KIND_OFFSET] = KIND_LOOTED;
+        body[LOOTED_CAUSE_OFFSET] = 4;
+        body[LOOTED_ID_OFFSET] = 5;
+        body[LOOTED_SLOT_OFFSET] = 3;
+        assert_eq!(
+            decode(&body),
+            Some(CompanionUpdate::Looted {
+                cause: 4,
+                char_id: 5,
+                slot: 3
+            })
+        );
+    }
+
+    #[test]
     fn a_body_that_is_too_short_gives_nothing() {
         assert_eq!(decode(&[]), None);
         assert_eq!(decode(&[KIND_ROSTER, 3, 0, 0]), None);
         assert_eq!(decode(&[KIND_SHEET, 0, 0, 0]), None);
         assert_eq!(decode(&[KIND_BAG, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), None);
-        assert_eq!(decode(&[9, 0, 0, 0]), None);
+        assert_eq!(decode(&[KIND_LOOTED, 0, 0, 0]), None);
+        assert_eq!(decode(&[10, 0, 0, 0]), None);
     }
 }

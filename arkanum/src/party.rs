@@ -243,7 +243,13 @@ fn leads(snap: &SceneSnapshot) -> bool {
 fn entries(snap: &SceneSnapshot, id: u32) -> Vec<Act> {
     let in_party = grouped(snap);
     if Some(id) == snap.self_char_id {
-        return if in_party { vec![Act::Leave] } else { vec![] };
+        // The last member of a party is its leader. The server lets that member join no other
+        // party before it leaves.
+        return if in_party || leads(snap) {
+            vec![Act::Leave]
+        } else {
+            vec![]
+        };
     }
     let member = in_party && snap.party.iter().any(|member| member.id == id);
     match (member, leads(snap)) {
@@ -546,6 +552,9 @@ mod tests {
         );
         assert_eq!(entries(&leader, STRANGER), vec![Act::Invite, Act::Tell]);
         assert_eq!(entries(&leader, OWN), vec![Act::Leave]);
+        let mut last = leader.clone();
+        last.party.retain(|member| member.id == OWN);
+        assert_eq!(entries(&last, OWN), vec![Act::Leave]);
         let follower = snapshot(vec![member(OWN, false), member(FRIEND, true)]);
         assert_eq!(entries(&follower, FRIEND), vec![Act::Control, Act::Tell]);
         assert_eq!(entries(&follower, STRANGER), vec![Act::Tell]);
