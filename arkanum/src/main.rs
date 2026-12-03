@@ -185,6 +185,7 @@ fn main() -> Result<()> {
         .init_resource::<defeat::DefeatUi>()
         .init_resource::<book::BookUi>()
         .init_resource::<sheet::SheetUi>()
+        .init_resource::<loot::Answered>()
         .init_resource::<menu::GameMenu>();
     kuluu::view_native::action_bar::register_store(&mut app);
 
@@ -303,7 +304,7 @@ fn main() -> Result<()> {
             targeting::escape_system,
             targeting::drop_lost_target_system,
             targeting::swap_target_system,
-            kuluu::view_native::input::dispatch_target_change_system,
+            targeting::tell_target_system,
             target_frame::update_target_frame,
             target_frame::update_notice,
             kuluu_render::hud::target_pointer::update_target_pointer,

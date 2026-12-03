@@ -198,6 +198,8 @@ enum MapOutcome {
     Swap {
         char_id: u32,
         name: String,
+        /// The names that the session knows. The zone is the same, so they stay correct.
+        names: std::collections::HashMap<u32, String>,
     },
 
     Reconnect {
@@ -337,6 +339,7 @@ pub async fn run(
         };
 
     let mut spawn_fallback: Option<Vec3> = None;
+    let mut carried_names: Option<std::collections::HashMap<u32, String>> = None;
     emit_stage(&event_tx, Stage::MapBootstrap);
     tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
     let mut map = MapClient::connect(server_addr, current_seed).await?;
@@ -350,6 +353,7 @@ pub async fn run(
             cert_sha256.clone(),
             iteration,
             spawn_fallback.take(),
+            carried_names.take(),
             &mut cmd_rx,
             &event_tx,
             spell_table.clone(),
@@ -358,7 +362,12 @@ pub async fn run(
 
         match outcome {
             MapOutcome::Disconnected => return Ok(()),
-            MapOutcome::Swap { char_id, name } => {
+            MapOutcome::Swap {
+                char_id,
+                name,
+                names,
+            } => {
+                carried_names = Some(names);
                 // The name lives as long as the session. A swap is rare, so the leak is small.
                 let name: &'static str = Box::leak(name.into_boxed_str());
                 bootstrap.char_id = char_id;
@@ -426,6 +435,7 @@ async fn run_map_session(
     iteration: u32,
 
     spawn_fallback: Option<Vec3>,
+    carried_names: Option<std::collections::HashMap<u32, String>>,
     cmd_rx: &mut mpsc::Receiver<AgentCommand>,
     event_tx: &broadcast::Sender<AgentEvent>,
     spell_table: Option<std::sync::Arc<ffxi_dat::spell_info::SpellTable>>,
@@ -465,7 +475,7 @@ async fn run_map_session(
     // — including the bootstrap flood — releases through the same object.
     let mut cutscene = crate::event_dialog::CutsceneScope::default();
     let mut self_act_index: Option<u16> = None;
-    let mut name_cache: std::collections::HashMap<u32, String> = Default::default();
+    let mut name_cache: std::collections::HashMap<u32, String> = carried_names.unwrap_or_default();
 
     let mut target_cache: std::collections::HashMap<u16, u32> = Default::default();
 
@@ -5397,7 +5407,11 @@ async fn keepalive_loop(
     );
 
     if let Some((char_id, name)) = swap_to {
-        Ok(MapOutcome::Swap { char_id, name })
+        Ok(MapOutcome::Swap {
+            char_id,
+            name,
+            names: name_cache,
+        })
     } else if let Some(addr) = reconnect_addr {
         Ok(MapOutcome::Reconnect {
             new_addr: addr,

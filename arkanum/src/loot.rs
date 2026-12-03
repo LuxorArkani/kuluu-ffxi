@@ -215,8 +215,19 @@ fn note_line(slot: &TreasurePoolSlot) -> String {
     }
 }
 
-fn can_answer(slot: &TreasurePoolSlot) -> bool {
-    slot.own_entry == TreasureEntry::None
+/// The slots that the player answered. The server does not always say that the answer of the
+/// player is in, so the window keeps its own list.
+#[derive(Resource, Debug, Default, Clone, PartialEq, Eq)]
+pub struct Answered(Vec<(u8, u16)>);
+
+impl Answered {
+    fn has(&self, slot: &TreasurePoolSlot) -> bool {
+        self.0.contains(&(slot.slot, slot.item_id))
+    }
+}
+
+fn can_answer(slot: &TreasurePoolSlot, answered: &Answered) -> bool {
+    slot.own_entry == TreasureEntry::None && !answered.has(slot)
 }
 
 pub fn loot_input_system(
@@ -226,7 +237,19 @@ pub fn loot_input_system(
     scene: Res<SceneState>,
     cmd_tx: Option<Res<CommandTx>>,
     buttons: Query<&LootButton>,
+    mut answered: ResMut<Answered>,
 ) {
+    // An answer is for one item in one slot. It goes when the item goes.
+    let pool = &scene.snapshot.treasure_pool;
+    let kept: Vec<(u8, u16)> = answered
+        .0
+        .iter()
+        .copied()
+        .filter(|key| pool.iter().any(|slot| (slot.slot, slot.item_id) == *key))
+        .collect();
+    if kept != answered.0 {
+        answered.0 = kept;
+    }
     let clicked =
         mouse.just_released(MouseButton::Left) && !pointer.left_dragged && !pointer.left_drag_ended;
     let (true, Some(cmd_tx)) = (clicked, cmd_tx) else {
@@ -238,9 +261,10 @@ pub fn loot_input_system(
     let Some(slot) = scene.snapshot.treasure_pool.get(button.row()) else {
         return;
     };
-    if !can_answer(slot) {
+    if !can_answer(slot, &answered) {
         return;
     }
+    answered.0.push((slot.slot, slot.item_id));
     let command = match button {
         LootButton::Lot(_) => AgentCommand::TreasureLot { slot: slot.slot },
         LootButton::Pass(_) => AgentCommand::TreasurePass { slot: slot.slot },
@@ -263,6 +287,7 @@ fn set_display(node: &mut Node, visible: bool) {
 pub fn update_loot(
     scene: Res<SceneState>,
     under: Res<UnderPointer>,
+    answered: Res<Answered>,
     mut loader: SlotIconLoader,
     mut nodes: ParamSet<(
         Query<&mut Node, With<LootWindow>>,
@@ -283,7 +308,10 @@ pub fn update_loot(
         set_display(&mut node, row.0 < pool.len());
     }
     for (entity, button, mut node, mut fill) in &mut nodes.p2() {
-        set_display(&mut node, pool.get(button.row()).is_some_and(can_answer));
+        let open = pool
+            .get(button.row())
+            .is_some_and(|slot| can_answer(slot, &answered));
+        set_display(&mut node, open);
         let wanted = if under.0.contains(&entity) {
             BUTTON_HOVER
         } else {
@@ -345,13 +373,20 @@ mod tests {
         let mut slot = drop();
         assert_eq!(item_line(&slot), "Fire Crystal x2");
         assert_eq!(note_line(&slot), "From Wild Rabbit");
-        assert!(can_answer(&slot));
+        let mut answered = Answered::default();
+        assert!(can_answer(&slot, &answered));
+        answered.0.push((slot.slot, slot.item_id));
+        assert!(
+            !can_answer(&slot, &answered),
+            "the window knows the answer of the player"
+        );
+        answered.0.clear();
         slot.own_entry = TreasureEntry::Lotted;
         slot.own_lot = Some(512);
         slot.winner = Some("Smokey".to_string());
         slot.winner_lot = 700;
         assert_eq!(note_line(&slot), "Your lot: 512   Best: Smokey 700");
-        assert!(!can_answer(&slot));
+        assert!(!can_answer(&slot, &answered));
         slot.own_entry = TreasureEntry::Passed;
         assert!(note_line(&slot).starts_with("You passed"));
     }

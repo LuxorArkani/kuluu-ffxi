@@ -31,7 +31,7 @@ const DOUBLE_CLICK_SECS: f64 = 0.4;
 /// A notice stays on the screen for this time.
 const NOTICE_SECS: f64 = 3.0;
 /// After a swap of control, the program waits this long for the fight of the new character.
-const SWAP_ADOPT_SECS: f64 = 3.0;
+const SWAP_ADOPT_SECS: f64 = 5.0;
 
 /// A short line for the player, such as the reason that an action did not start.
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
@@ -278,8 +278,8 @@ pub struct SwapWatch {
     adopt_until: Option<f64>,
 }
 
-/// After a swap of control, the old target is wrong: it was the character that the player now
-/// controls. The target becomes the enemy that the new character fights, or nothing.
+/// After a swap of control, the old target is wrong: it was the target of the character that the
+/// player left. The target becomes the enemy that the new character fights, or nothing.
 pub fn swap_target_system(
     scene: Res<SceneState>,
     time: Res<Time<Real>>,
@@ -298,11 +298,18 @@ pub fn swap_target_system(
     let Some(until) = watch.adopt_until else {
         return;
     };
-    if let Some(enemy) = engaged(snap) {
+    if now > until {
+        watch.adopt_until = None;
+        return;
+    }
+    // The list of entities is empty for a moment after the swap, and the program drops a target
+    // that is not in the list. Set the target again until the wait is done.
+    let Some(enemy) = engaged(snap) else {
+        return;
+    };
+    let in_view = snap.entities.iter().any(|e| e.id == enemy);
+    if in_view && target.id != Some(enemy) {
         target.id = Some(enemy);
-        watch.adopt_until = None;
-    } else if now > until {
-        watch.adopt_until = None;
     }
 }
 
@@ -319,6 +326,33 @@ pub fn drop_lost_target_system(scene: Res<SceneState>, mut target: ResMut<Target
     if !kept {
         target.id = None;
     }
+}
+
+/// Tells the server the new target of the player.
+///
+/// The server stops the attack of a character whose client says that it has no target. In this
+/// program the attack stops only when the player says so, and a target can go for other reasons:
+/// the entity left, or the player took control of a different character. Thus the program does
+/// not tell the server that the target went.
+pub fn tell_target_system(
+    target: Res<Target>,
+    scene: Res<SceneState>,
+    cmd_tx: Option<Res<CommandTx>>,
+) {
+    if !target.is_changed() {
+        return;
+    }
+    let (Some(id), Some(cmd_tx)) = (target.id, cmd_tx) else {
+        return;
+    };
+    let Some(entity) = scene.snapshot.entities.iter().find(|e| e.id == id) else {
+        return;
+    };
+    let _ = cmd_tx.0.try_send(AgentCommand::Action {
+        target_id: id,
+        target_index: entity.act_index,
+        kind: ActionKind::ChangeTarget,
+    });
 }
 
 #[cfg(test)]

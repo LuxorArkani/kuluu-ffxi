@@ -85,6 +85,10 @@ impl ReactorConfig {
     }
 }
 
+/// After a swap of control, the reactor waits this long for the login that names the enemy of
+/// the new character.
+const SWAP_ADOPT_WINDOW: Duration = Duration::from_secs(5);
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum Goal {
     #[default]
@@ -245,9 +249,9 @@ pub struct Reactor {
 
     needs_zone_seed: bool,
     /// Enhanced (Arkanum companions): the player took control of a different character, and the
-    /// zone-in for it is in progress. The reactor takes the fight of that character from the
-    /// server, and the zone-in does not clear it.
-    swap_in_progress: bool,
+    /// zone-in for it is in progress until this time. The reactor takes the fight of that
+    /// character from the server, and the zone-in does not clear it.
+    swap_until: Option<Instant>,
 
     reactor_override: Option<ReactorOverride>,
 
@@ -286,7 +290,7 @@ impl Reactor {
             zoneline_trigger_latched: None,
             zoneline_prev_pos: None,
             needs_zone_seed: false,
-            swap_in_progress: false,
+            swap_until: None,
             reactor_override: None,
             target_locked: automates_player_input,
             engage_wait: Duration::ZERO,
@@ -527,27 +531,37 @@ impl Reactor {
 
         // The goal was that of the character that the player left.
         if matches!(ev, AgentEvent::ControlSwapped { .. }) {
-            self.swap_in_progress = true;
+            self.swap_until = Some(Instant::now() + SWAP_ADOPT_WINDOW);
             self.goal = Goal::Idle;
             out.push(AgentEvent::ReactorGoalChanged {
                 goal: snapshot_goal(&self.goal),
             });
         }
+        if self.swap_until.is_some_and(|until| Instant::now() > until) {
+            self.swap_until = None;
+        }
         // The login of the new character names its enemy when it fights. The character keeps
-        // that fight: only its controller changed.
-        if self.swap_in_progress {
+        // that fight: only its controller changed. A different packet about the character can
+        // come before the login and has no enemy, so the reactor waits for the one that has.
+        if self.swap_until.is_some() {
             if let AgentEvent::EntityUpserted { entity, .. } = ev {
-                if Some(entity.id) == self.state.char_id {
-                    self.swap_in_progress = false;
-                    if entity.bt_target_id != 0 {
-                        self.goal = Goal::Engaged {
-                            target_id: entity.bt_target_id,
-                            attack_issued: true,
-                        };
-                        out.push(AgentEvent::ReactorGoalChanged {
-                            goal: snapshot_goal(&self.goal),
-                        });
-                    }
+                // The server answers each of the two logins of the client, so the wait stays
+                // open until its time: the second answer must not clear the fight.
+                let fights_already = matches!(
+                    self.goal,
+                    Goal::Engaged { target_id, .. } if target_id == entity.bt_target_id
+                );
+                if Some(entity.id) == self.state.char_id
+                    && entity.bt_target_id != 0
+                    && !fights_already
+                {
+                    self.goal = Goal::Engaged {
+                        target_id: entity.bt_target_id,
+                        attack_issued: true,
+                    };
+                    out.push(AgentEvent::ReactorGoalChanged {
+                        goal: snapshot_goal(&self.goal),
+                    });
                 }
             }
         }
@@ -560,7 +574,7 @@ impl Reactor {
                 seconds_until_homepoint: Some(_)
             }
         );
-        let zoned = matches!(ev, AgentEvent::ZoneChanged { .. }) && !self.swap_in_progress;
+        let zoned = matches!(ev, AgentEvent::ZoneChanged { .. }) && self.swap_until.is_none();
         if (died || zoned) && !matches!(self.goal, Goal::Idle) {
             self.goal = Goal::Idle;
             out.push(AgentEvent::ReactorGoalChanged {
@@ -978,12 +992,13 @@ impl Reactor {
     /// The shared engage tick: drop a dead target, issue the Attack once,
     /// square up while locked.
     fn tick_engage(&mut self, target_id: u32, attack_issued: bool) -> TickOutput {
-        let target_alive = self
-            .state
-            .entities
-            .iter()
-            .find(|e| e.id == target_id)
-            .is_some_and(|e| e.hp_pct != Some(0));
+        let target = self.state.entities.iter().find(|e| e.id == target_id);
+        // After a swap of control the list of entities is empty until the server sends it
+        // again. The fight of the new character stays while the reactor waits for the enemy.
+        if target.is_none() && self.swap_until.is_some() {
+            return TickOutput::default();
+        }
+        let target_alive = target.is_some_and(|e| e.hp_pct != Some(0));
         if !target_alive {
             self.goal = Goal::Idle;
             return TickOutput {
