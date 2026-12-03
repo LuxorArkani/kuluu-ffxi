@@ -1694,6 +1694,23 @@ impl SessionState {
         )
     }
 
+    /// The entry for the rules of one character of the account. It makes the entry when there
+    /// is none.
+    fn companion_rules(&mut self, char_id: u32) -> &mut kuluu_snapshot::CompanionRules {
+        let rules = &mut self.companions.rules;
+        let index = rules
+            .iter()
+            .position(|entry| entry.char_id == char_id)
+            .unwrap_or_else(|| {
+                rules.push(kuluu_snapshot::CompanionRules {
+                    char_id,
+                    ..Default::default()
+                });
+                rules.len() - 1
+            });
+        &mut rules[index]
+    }
+
     /// Folds `event` into the state, returning `true` only when the state
     /// actually mutated. Paired with `watch::Sender::send_if_modified` in the
     /// session loop so the watch channel only signals real changes and
@@ -2641,6 +2658,20 @@ impl SessionState {
                             .sheets
                             .retain(|old| old.char_id != sheet.char_id);
                         self.companions.sheets.push(sheet);
+                    }
+                    CompanionUpdate::Rules { char_id, rules } => {
+                        self.companion_rules(*char_id).rules.clone_from(rules);
+                    }
+                    CompanionUpdate::Actions {
+                        char_id,
+                        part,
+                        actions,
+                    } => {
+                        let entry = self.companion_rules(*char_id);
+                        if *part == 0 {
+                            entry.actions.clear();
+                        }
+                        entry.actions.extend_from_slice(actions);
                     }
                 }
                 true

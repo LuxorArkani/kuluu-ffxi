@@ -7,7 +7,9 @@
 //! uses. The layout is that of `modules/arkanum/companion.cpp` in the server tree. The offsets
 //! here are in the body of the packet, which starts after the 4 bytes of the header.
 
-use kuluu_snapshot::{CompanionBag, CompanionEntry, CompanionItem, CompanionSheet};
+use kuluu_snapshot::{
+    CompanionAction, CompanionBag, CompanionEntry, CompanionItem, CompanionRule, CompanionSheet,
+};
 use serde::{Deserialize, Serialize};
 
 /// The id of the packet of the server module.
@@ -19,6 +21,8 @@ const COUNT_OFFSET: usize = 1;
 const KIND_ROSTER: u8 = 1;
 const KIND_SHEET: u8 = 2;
 const KIND_BAG: u8 = 3;
+const KIND_RULES: u8 = 4;
+const KIND_ACTIONS: u8 = 5;
 
 const ROSTER_FIRST_ENTRY: usize = 4;
 const ROSTER_ENTRY_SIZE: usize = 28;
@@ -48,6 +52,15 @@ const BAG_CONTAINER_OFFSET: usize = 8;
 const BAG_FIRST_ENTRY: usize = 12;
 const BAG_ENTRY_SIZE: usize = 6;
 
+const RULES_ID_OFFSET: usize = 4;
+const RULES_FIRST_ENTRY: usize = 8;
+const RULES_ENTRY_SIZE: usize = 12;
+
+const ACTIONS_ID_OFFSET: usize = 4;
+const ACTIONS_PART_OFFSET: usize = 8;
+const ACTIONS_FIRST_ENTRY: usize = 12;
+const ACTIONS_ENTRY_SIZE: usize = 4;
+
 /// What the player asks of the server module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "request", rename_all = "snake_case")]
@@ -60,6 +73,12 @@ pub enum CompanionRequest {
     Summon { char_id: u32 },
     /// Send the companion away.
     Dismiss,
+    /// The rules of one character of the account, and the actions that it can do.
+    Rules { char_id: u32 },
+    /// Set one rule of one character of the account.
+    SetRule { char_id: u32, rule: CompanionRule },
+    /// Remove one rule of one character of the account.
+    RemoveRule { char_id: u32, slot: u8 },
 }
 
 impl CompanionRequest {
@@ -70,6 +89,21 @@ impl CompanionRequest {
             CompanionRequest::View { char_id } => format!("!!view {char_id}"),
             CompanionRequest::Summon { char_id } => format!("!!summon {char_id}"),
             CompanionRequest::Dismiss => "!!dismiss".to_string(),
+            CompanionRequest::Rules { char_id } => format!("!!gambits {char_id}"),
+            CompanionRequest::SetRule { char_id, rule } => format!(
+                "!!gambit {char_id} {} {} {} {} {} {} {} {}",
+                rule.slot,
+                u8::from(rule.enabled),
+                rule.target,
+                rule.condition,
+                rule.value,
+                rule.action_kind,
+                rule.action,
+                rule.wait
+            ),
+            CompanionRequest::RemoveRule { char_id, slot } => {
+                format!("!!gambitdel {char_id} {slot}")
+            }
         }
     }
 }
@@ -88,6 +122,16 @@ pub enum CompanionUpdate {
     Bag {
         char_id: u32,
         bag: CompanionBag,
+    },
+    Rules {
+        char_id: u32,
+        rules: Vec<CompanionRule>,
+    },
+    /// The list of the actions comes in parts. Part 0 starts the list again.
+    Actions {
+        char_id: u32,
+        part: u8,
+        actions: Vec<CompanionAction>,
     },
 }
 
@@ -178,6 +222,43 @@ pub fn decode(body: &[u8]) -> Option<CompanionUpdate> {
                 },
             })
         }
+        KIND_RULES => {
+            let mut rules = Vec::with_capacity(count);
+            for index in 0..count {
+                let at = RULES_FIRST_ENTRY + index * RULES_ENTRY_SIZE;
+                let entry = body.get(at..at + RULES_ENTRY_SIZE)?;
+                rules.push(CompanionRule {
+                    slot: entry[0],
+                    enabled: entry[1] != 0,
+                    target: entry[2],
+                    condition: entry[3],
+                    value: u16_at(entry, 4)?,
+                    action_kind: entry[6],
+                    action: u16_at(entry, 8)?,
+                    wait: u16_at(entry, 10)?,
+                });
+            }
+            Some(CompanionUpdate::Rules {
+                char_id: u32_at(body, RULES_ID_OFFSET)?,
+                rules,
+            })
+        }
+        KIND_ACTIONS => {
+            let mut actions = Vec::with_capacity(count);
+            for index in 0..count {
+                let at = ACTIONS_FIRST_ENTRY + index * ACTIONS_ENTRY_SIZE;
+                let entry = body.get(at..at + ACTIONS_ENTRY_SIZE)?;
+                actions.push(CompanionAction {
+                    kind: entry[0],
+                    id: u16_at(entry, 2)?,
+                });
+            }
+            Some(CompanionUpdate::Actions {
+                char_id: u32_at(body, ACTIONS_ID_OFFSET)?,
+                part: *body.get(ACTIONS_PART_OFFSET)?,
+                actions,
+            })
+        }
         _ => None,
     }
 }
@@ -195,6 +276,76 @@ mod tests {
             "!!summon 12"
         );
         assert_eq!(CompanionRequest::Dismiss.line(), "!!dismiss");
+        assert_eq!(CompanionRequest::Rules { char_id: 2 }.line(), "!!gambits 2");
+        let rule = CompanionRule {
+            slot: 3,
+            enabled: true,
+            target: 1,
+            condition: 1,
+            value: 50,
+            action_kind: 2,
+            action: 1,
+            wait: 10,
+        };
+        assert_eq!(
+            CompanionRequest::SetRule { char_id: 2, rule }.line(),
+            "!!gambit 2 3 1 1 1 50 2 1 10"
+        );
+        assert_eq!(
+            CompanionRequest::RemoveRule {
+                char_id: 2,
+                slot: 3
+            }
+            .line(),
+            "!!gambitdel 2 3"
+        );
+    }
+
+    #[test]
+    fn the_rules_and_the_actions_of_a_character_decode() {
+        let mut body = vec![0u8; RULES_FIRST_ENTRY + RULES_ENTRY_SIZE];
+        body[KIND_OFFSET] = KIND_RULES;
+        body[COUNT_OFFSET] = 1;
+        body[RULES_ID_OFFSET..RULES_ID_OFFSET + 4].copy_from_slice(&2u32.to_le_bytes());
+        let at = RULES_FIRST_ENTRY;
+        body[at..at + 4].copy_from_slice(&[3, 1, 1, 1]);
+        body[at + 4..at + 6].copy_from_slice(&50u16.to_le_bytes());
+        body[at + 6] = 2;
+        body[at + 8..at + 10].copy_from_slice(&1u16.to_le_bytes());
+        body[at + 10..at + 12].copy_from_slice(&10u16.to_le_bytes());
+        assert_eq!(
+            decode(&body),
+            Some(CompanionUpdate::Rules {
+                char_id: 2,
+                rules: vec![CompanionRule {
+                    slot: 3,
+                    enabled: true,
+                    target: 1,
+                    condition: 1,
+                    value: 50,
+                    action_kind: 2,
+                    action: 1,
+                    wait: 10,
+                }],
+            })
+        );
+
+        let mut body = vec![0u8; ACTIONS_FIRST_ENTRY + ACTIONS_ENTRY_SIZE];
+        body[KIND_OFFSET] = KIND_ACTIONS;
+        body[COUNT_OFFSET] = 1;
+        body[ACTIONS_ID_OFFSET..ACTIONS_ID_OFFSET + 4].copy_from_slice(&2u32.to_le_bytes());
+        body[ACTIONS_PART_OFFSET] = 1;
+        body[ACTIONS_FIRST_ENTRY] = 3;
+        body[ACTIONS_FIRST_ENTRY + 2..ACTIONS_FIRST_ENTRY + 4]
+            .copy_from_slice(&35u16.to_le_bytes());
+        assert_eq!(
+            decode(&body),
+            Some(CompanionUpdate::Actions {
+                char_id: 2,
+                part: 1,
+                actions: vec![CompanionAction { kind: 3, id: 35 }],
+            })
+        );
     }
 
     #[test]

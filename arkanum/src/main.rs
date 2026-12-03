@@ -19,6 +19,7 @@ mod menu;
 mod movement;
 mod party;
 mod portrait;
+mod rules;
 mod sheet;
 mod shop;
 mod target_frame;
@@ -187,6 +188,7 @@ fn main() -> Result<()> {
         .init_resource::<book::BookUi>()
         .init_resource::<sheet::SheetUi>()
         .init_resource::<companions::CompanionsUi>()
+        .init_resource::<rules::RulesUi>()
         .init_resource::<loot::Answered>()
         .init_resource::<menu::GameMenu>();
     kuluu::view_native::action_bar::register_store(&mut app);
@@ -292,6 +294,9 @@ fn main() -> Result<()> {
             sheet::update_sheet,
             companions::companions_input_system,
             companions::update_companions,
+            companions::update_companions_cells,
+            rules::rules_input_system,
+            rules::update_rules,
         )
             .chain()
             .run_if(in_world)

@@ -791,12 +791,50 @@ pub struct CompanionSheet {
     pub bags: Vec<CompanionBag>,
 }
 
+/// Enhanced (Arkanum companions): one rule of a character that no client controls. The numbers
+/// of the target, the condition and the kind of the action are those of the rules of the trusts
+/// of the server.
+#[derive(Debug, Clone, Copy, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CompanionRule {
+    pub slot: u8,
+    pub enabled: bool,
+    pub target: u8,
+    pub condition: u8,
+    /// The value of the condition: a percentage, an amount of TP, or a status.
+    pub value: u16,
+    pub action_kind: u8,
+    /// The spell, the ability or the weapon skill.
+    pub action: u16,
+    /// The seconds before the character does the rule again.
+    pub wait: u16,
+}
+
+/// Enhanced (Arkanum companions): one action that a rule of a character can have.
+#[derive(Debug, Clone, Copy, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CompanionAction {
+    pub kind: u8,
+    pub id: u16,
+}
+
+/// Enhanced (Arkanum companions): the rules of one character of the account.
+#[derive(Debug, Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CompanionRules {
+    pub char_id: u32,
+    pub rules: Vec<CompanionRule>,
+    /// The actions that the character can do. The server knows them only of a character that is
+    /// in the world.
+    pub actions: Vec<CompanionAction>,
+}
+
 /// Enhanced (Arkanum companions): what the server told about the characters of the account.
 #[derive(Debug, Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CompanionBook {
     pub roster: Vec<CompanionEntry>,
     /// The sheets that the player asked for, one for each character at most.
     pub sheets: Vec<CompanionSheet>,
+    /// The rules that the player asked for, one entry for each character at most.
+    #[serde(default)]
+    pub rules: Vec<CompanionRules>,
 }
 
 /// One occupied treasure-pool slot, as the pool panel renders it.
@@ -2979,7 +3017,7 @@ mod tests {
         assert_eq!(got, want, "SceneSnapshot fields changed: additive-only, update this pin deliberately and rebuild relay consumers together");
     }
 
-    const SNAPSHOT_DEFAULT_POSTCARD_HEX: &str = "000000000000000000000000000000001919000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
+    const SNAPSHOT_DEFAULT_POSTCARD_HEX: &str = "00000000000000000000000000000000191900000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
 
     /// Postcard is positional, not self-describing: field ORDER and TYPES are
     /// the wire format. Any reorder/retype (and any append) changes these
