@@ -35,7 +35,7 @@ const BUTTON_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.18);
 const TOGGLE_LABEL: &str = "Character (C)";
 const NO_DATA: &str = "The server did not give these yet.";
 /// The name of a value has this many characters, so that the numbers are in one column.
-const LABEL_CHARS: usize = 16;
+const LABEL_CHARS: usize = 18;
 const ATTRIBUTES: [&str; 7] = ["STR", "DEX", "VIT", "AGI", "INT", "MND", "CHR"];
 const ELEMENTS: [&str; 8] = [
     "Fire",
@@ -399,10 +399,22 @@ mod tests {
             ..default()
         });
         let text = attributes_text(&snap);
-        assert!(text.contains("STR             12 +3"), "{text}");
-        assert!(text.contains("DEX             9\n"), "{text}");
-        assert!(text.contains("CHR             0 -1"), "{text}");
-        assert!(text.contains("HP              132"), "{text}");
+        assert!(
+            text.contains(&value_line("STR", "12 +3".to_string())),
+            "{text}"
+        );
+        assert!(
+            text.contains(&(value_line("DEX", "9".to_string()) + "\n")),
+            "{text}"
+        );
+        assert!(
+            text.contains(&value_line("CHR", "0 -1".to_string())),
+            "{text}"
+        );
+        assert!(
+            text.contains(&value_line("HP", "132".to_string())),
+            "{text}"
+        );
     }
 
     #[test]
