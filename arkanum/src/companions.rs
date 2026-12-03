@@ -12,6 +12,7 @@ use bevy::prelude::*;
 use ffxi_vocab::gil::group_digits;
 use kuluu::view_native::input::CommandTx;
 use kuluu_render::hud::action_bar::{SlotIcon, SlotIconLoader};
+use kuluu_render::hud::delivery::current_gil;
 use kuluu_render::hud::item_dat_root::{ItemDatRoot, ItemIconCache};
 use kuluu_render::hud::item_ui::focus_detail;
 use kuluu_render::hud::style::text_font;
@@ -20,6 +21,7 @@ use kuluu_session::companion::CompanionRequest;
 use kuluu_session::state::AgentCommand;
 use kuluu_snapshot::{CompanionBag, CompanionBook, CompanionEntry, CompanionSheet};
 
+use crate::targeting::Notice;
 use crate::ui::{palette, Movable, TextFocus, UiBlock, UnderPointer};
 
 const WINDOW_HOME: Vec2 = Vec2::new(-500.0, -310.0);
@@ -77,6 +79,13 @@ const DETAIL_HINT: &str = "Put the pointer on an item to see it.";
 const UNKNOWN_AREA: &str = "Unknown area";
 /// The window has a row for each character of an account at most.
 const ROSTER_ROWS: usize = 16;
+/// The most characters that can get an item: the team without the character that has it.
+const GIVE_TARGETS: usize = 5;
+/// The container of the temporary items. A character can not give them.
+const TEMPORARY_BAG: u8 = 3;
+const GIVE_NOT_HERE: &str = "That character is not with you.";
+const GIVE_NO_ITEM: &str = "The character wears or uses that item.";
+const GIVE_NO_ROOM: &str = "The other character has no room for it, or has one already.";
 /// The largest job number of the server.
 const JOBS: usize = 23;
 const ATTRIBUTES: [&str; 7] = ["STR", "DEX", "VIT", "AGI", "INT", "MND", "CHR"];
@@ -117,6 +126,8 @@ pub struct CompanionsUi {
     /// The container number of the bag that the right side shows.
     pub bag: u8,
     pub pane: Pane,
+    /// The item that the player selected in the bag: its container, its slot and its number.
+    pub item: Option<(u8, u8, u16)>,
 }
 
 /// What the right side of the window shows.
@@ -146,6 +157,8 @@ pub enum CompanionsButton {
     /// The tab of one bag, by the container number of the server.
     Bag(u8),
     Pane(Pane),
+    /// Give the selected item to one of the other characters that are in the world.
+    Give(usize),
 }
 
 /// A text in the window that changes.
@@ -532,6 +545,13 @@ fn spawn_bags(row: &mut ChildSpawnerCommands) {
                     });
                 }
             });
+        column
+            .spawn((wrap_node(), Pickable::IGNORE))
+            .with_children(|gives| {
+                for target in 0..GIVE_TARGETS {
+                    spawn_button(gives, CompanionsButton::Give(target), "");
+                }
+            });
     });
 }
 
@@ -770,6 +790,39 @@ fn picked_sheet<'a>(book: &'a CompanionBook, ui: &CompanionsUi) -> Option<&'a Co
     book.sheets.iter().find(|sheet| sheet.char_id == picked)
 }
 
+/// The characters that can get an item of the character `from`: each other character of the
+/// account that is in the world for this client.
+pub(crate) fn give_targets(book: &CompanionBook, from: u32) -> Vec<CompanionEntry> {
+    book.roster
+        .iter()
+        .filter(|entry| (entry.is_you || entry.with_you) && entry.char_id != from)
+        .take(GIVE_TARGETS)
+        .cloned()
+        .collect()
+}
+
+/// The characters that can get the selected item. There are none when the character that has
+/// the item is not in the world, and for a temporary item.
+fn give_offers(book: &CompanionBook, ui: &CompanionsUi) -> Vec<CompanionEntry> {
+    match (picked_entry(book, ui), ui.item) {
+        (Some(entry), Some((container, _, _)))
+            if standing(&entry) != Standing::Away && container != TEMPORARY_BAG =>
+        {
+            give_targets(book, entry.char_id)
+        }
+        _ => Vec::new(),
+    }
+}
+
+pub(crate) fn give_refusal(cause: u8) -> Option<&'static str> {
+    match cause {
+        0 => None,
+        1 => Some(GIVE_NOT_HERE),
+        2 => Some(GIVE_NO_ITEM),
+        _ => Some(GIVE_NO_ROOM),
+    }
+}
+
 /// The command for a button of the window, for the character that the player picked.
 fn command(button: CompanionsButton, entry: &CompanionEntry) -> Option<AgentCommand> {
     let request = match (button, standing(entry)) {
@@ -797,12 +850,16 @@ pub fn companions_input_system(
     pointer: Res<MousePointer>,
     under: Res<UnderPointer>,
     scene: Res<SceneState>,
+    time: Res<Time<Real>>,
     cmd_tx: Option<Res<CommandTx>>,
     buttons: Query<&CompanionsButton>,
+    cells: Query<&BagCell>,
     mut ui: ResMut<CompanionsUi>,
     mut focus: ResMut<TextFocus>,
+    mut notice: ResMut<Notice>,
     mut own: Local<Option<u32>>,
     mut seen: Local<Vec<CompanionEntry>>,
+    mut gives: Local<u32>,
 ) {
     let book = &scene.snapshot.companions;
     let send = |command: AgentCommand| {
@@ -832,10 +889,29 @@ pub fn companions_input_system(
     {
         Some(CompanionsButton::Toggle) => next.open = !next.open,
         Some(CompanionsButton::Close) => next.open = false,
-        Some(CompanionsButton::Bag(container)) => next.bag = *container,
+        Some(CompanionsButton::Bag(container)) => {
+            next.bag = *container;
+            next.item = None;
+        }
         Some(CompanionsButton::Pane(pane)) => next.pane = *pane,
+        Some(CompanionsButton::Give(index)) => {
+            let target = give_offers(book, &next).get(*index).cloned();
+            if let (Some(from), Some((container, slot, _)), Some(target)) =
+                (next.picked, next.item, target)
+            {
+                ask(CompanionRequest::Give {
+                    from,
+                    container,
+                    slot,
+                    quantity: 0,
+                    to: target.char_id,
+                });
+            }
+            next.item = None;
+        }
         Some(CompanionsButton::Row(index)) => {
             if let Some(entry) = book.roster.get(*index) {
+                next.item = None;
                 next.picked = Some(entry.char_id);
                 ask(CompanionRequest::View {
                     char_id: entry.char_id,
@@ -850,6 +926,40 @@ pub fn companions_input_system(
             }
         }
         None => {}
+    }
+
+    // A click on an item of the bag selects it. A second click lets it go.
+    let bag = picked_sheet(book, &next).and_then(|sheet| shown_bag(sheet, next.bag));
+    let cell_under = under.0.iter().find_map(|entity| cells.get(*entity).ok());
+    if let (true, Some(bag), Some(cell)) = (clicked && next.open, bag, cell_under) {
+        if let Some(item) = bag.items.get(cell.0) {
+            let key = Some((bag.container, item.slot, item.item_id));
+            next.item = if next.item == key { None } else { key };
+        }
+    }
+    let has_item = |(container, slot, item_id): (u8, u8, u16)| {
+        bag.is_some_and(|bag| {
+            bag.container == container
+                && bag
+                    .items
+                    .iter()
+                    .any(|item| item.slot == slot && item.item_id == item_id)
+        })
+    };
+    if next.item.is_some_and(|item| !has_item(item)) {
+        next.item = None;
+    }
+
+    // The server answered a request to give an item. The sheet of the character that the
+    // client controls comes only when the client asks.
+    if *gives != book.gives {
+        *gives = book.gives;
+        if let Some(reason) = give_refusal(book.give_cause) {
+            notice.show(reason.to_string(), time.elapsed_secs_f64());
+        }
+        if let (true, Some(char_id)) = (next.open, next.picked) {
+            ask(CompanionRequest::View { char_id });
+        }
     }
 
     // The list is as the server gave it. Ask again when the window opens, and when the player
@@ -948,6 +1058,7 @@ pub fn update_companions(
     let picked = picked_entry(book, &ui);
     let sheet = picked_sheet(book, &ui);
     let bag = sheet.and_then(|sheet| shown_bag(sheet, ui.bag));
+    let offers = give_offers(book, &ui);
     for (entity, button, mut node, mut fill, mut text) in &mut buttons {
         let mut wanted = if under.0.contains(&entity) {
             BUTTON_HOVER
@@ -978,6 +1089,16 @@ pub fn update_companions(
                 set_display(&mut node, has);
                 if bag.is_some_and(|bag| bag.container == *container) {
                     wanted = ROW_PICKED;
+                }
+            }
+            CompanionsButton::Give(index) => {
+                let target = offers.get(*index);
+                set_display(&mut node, target.is_some());
+                let label = target
+                    .map(|entry| format!("Give to {}", entry.name))
+                    .unwrap_or_default();
+                if text.0 != label {
+                    text.0 = label;
                 }
             }
             action => {
@@ -1039,8 +1160,14 @@ pub fn update_companions(
             CompanionsText::Mp => sheet
                 .map(|sheet| bar_value(sheet, Bar::Mp).0)
                 .unwrap_or_default(),
+            // The account has one sum of gil. The character that the player controls holds it.
             CompanionsText::Gil => sheet
-                .map(|sheet| format!("{} gil", group_digits(sheet.gil)))
+                .map(|_| {
+                    format!(
+                        "Account gil: {}",
+                        group_digits(current_gil(&scene.snapshot))
+                    )
+                })
                 .unwrap_or_default(),
             CompanionsText::Chip(chip) => sheet
                 .and_then(|sheet| chip_label(sheet, *chip))
@@ -1149,8 +1276,15 @@ pub fn update_companions_cells(
         };
         set_colour(&mut fill.0, wanted);
     }
-    for (entity, _, mut fill) in &mut fills.p1() {
-        let wanted = if under.0.contains(&entity) {
+    for (entity, cell, mut fill) in &mut fills.p1() {
+        let selected = bag.is_some_and(|bag| {
+            bag.items
+                .get(cell.0)
+                .is_some_and(|item| ui.item == Some((bag.container, item.slot, item.item_id)))
+        });
+        let wanted = if selected {
+            ROW_PICKED
+        } else if under.0.contains(&entity) {
             CELL_HOVER
         } else {
             palette::WELL

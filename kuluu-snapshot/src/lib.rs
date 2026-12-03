@@ -846,6 +846,13 @@ pub struct CompanionBook {
     /// The rules that the player asked for, one entry for each character at most.
     #[serde(default)]
     pub rules: Vec<CompanionRules>,
+    /// The number of answers of the server to a request to give an item.
+    #[serde(default)]
+    pub gives: u32,
+    /// The cause of the last answer: 0 the item moved, 1 a character is not with the player,
+    /// 2 the item is not there or is in use, 3 the other character has no room for it.
+    #[serde(default)]
+    pub give_cause: u8,
 }
 
 /// One occupied treasure-pool slot, as the pool panel renders it.
@@ -3028,7 +3035,7 @@ mod tests {
         assert_eq!(got, want, "SceneSnapshot fields changed: additive-only, update this pin deliberately and rebuild relay consumers together");
     }
 
-    const SNAPSHOT_DEFAULT_POSTCARD_HEX: &str = "00000000000000000000000000000000191900000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
+    const SNAPSHOT_DEFAULT_POSTCARD_HEX: &str = "000000000000000000000000000000001919000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
 
     /// Postcard is positional, not self-describing: field ORDER and TYPES are
     /// the wire format. Any reorder/retype (and any append) changes these

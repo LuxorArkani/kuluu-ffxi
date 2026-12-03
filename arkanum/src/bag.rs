@@ -4,11 +4,12 @@
 //! item shows its description. A right click on a bag item uses it or puts it
 //! on, and a right click on a piece of equipment takes it off. A left click
 //! selects, and the foot of the window then has the buttons. A click on an
-//! equipment slot shows which bag items go in that slot. Each command that this
-//! module sends is one that the engine already sends.
+//! equipment slot shows which bag items go in that slot. The temporary items
+//! come after the items of the bag, with a bright edge. With companions in the
+//! world, the foot has a button for each one that gives it the selected item.
 
 use bevy::prelude::*;
-use ffxi_proto::map::container::LOC_INVENTORY;
+use ffxi_proto::map::container::{LOC_INVENTORY, LOC_TEMPITEMS};
 use ffxi_proto::map::GIL_ITEM_NO;
 use ffxi_vocab::equip_info::{self, EquipInfo};
 use ffxi_vocab::gil::group_digits;
@@ -22,9 +23,11 @@ use kuluu_render::hud::menu::item_usable_now;
 use kuluu_render::hud::style::text_font;
 use kuluu_render::snapshot::resolve_self;
 use kuluu_render::{MousePointer, SceneState, Target};
+use kuluu_session::companion::CompanionRequest;
 use kuluu_session::state::AgentCommand;
 use kuluu_snapshot::{InventoryItem, SceneSnapshot};
 
+use crate::companions::give_targets;
 use crate::targeting::Notice;
 use crate::ui::{palette, Movable, TextFocus, UiBlock, UnderPointer};
 
@@ -70,6 +73,8 @@ const TOGGLE_LABEL: &str = "Bag (B)";
 const USE_LABEL: &str = "Use";
 const EQUIP_LABEL: &str = "Put on";
 const TAKE_OFF_LABEL: &str = "Take off";
+/// The most companions that the foot has a button for.
+const GIVE_BUTTONS: usize = 5;
 /// The bit of an item that only its owner can be the target of.
 const TARGET_SELF_ONLY: u16 = 1;
 
@@ -85,8 +90,8 @@ const GEAR_LABELS: [&str; GEAR_SLOTS] = [
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct BagUi {
     pub open: bool,
-    /// The bag slot and the item number of the selected item.
-    item: Option<(u8, u16)>,
+    /// The container, the slot and the item number of the selected item.
+    item: Option<(u8, u8, u16)>,
     /// The selected equipment slot.
     slot: Option<u8>,
     confirm_drop: bool,
@@ -102,6 +107,8 @@ pub enum BagButton {
     Drop,
     DropYes,
     DropNo,
+    /// Give the selected item to one companion.
+    Give(usize),
 }
 
 #[derive(Component)]
@@ -398,21 +405,51 @@ pub fn spawn_bag(mut commands: Commands) {
                     foot.spawn(button(BagButton::DropYes, "Yes, drop it"));
                     foot.spawn(button(BagButton::DropNo, "No"));
                 });
+            window
+                .spawn((
+                    Node {
+                        justify_content: JustifyContent::FlexEnd,
+                        column_gap: Val::Px(BUTTON_GAP_PX),
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                ))
+                .with_children(|gives| {
+                    for target in 0..GIVE_BUTTONS {
+                        gives.spawn(button(BagButton::Give(target), ""));
+                    }
+                });
         });
 }
 
-/// The items of the bag in the order of the window. Items of one kind are together.
+fn is_temporary(item: &InventoryItem) -> bool {
+    item.container == LOC_TEMPITEMS
+}
+
+/// The items of the bag in the order of the window, then the temporary items. Items of one kind
+/// are together.
 fn bag_items(snap: &SceneSnapshot) -> Vec<InventoryItem> {
     let mut items: Vec<InventoryItem> = snap
         .containers
         .iter()
-        .filter(|bag| bag.id == LOC_INVENTORY)
+        .filter(|bag| bag.id == LOC_INVENTORY || bag.id == LOC_TEMPITEMS)
         .flat_map(|bag| bag.items.iter())
         .filter(|item| item.item_no != GIL_ITEM_NO && item.quantity > 0)
         .copied()
         .collect();
-    items.sort_by_key(|item| (item.item_no, item.index));
+    items.sort_by_key(|item| (is_temporary(item), item.item_no, item.index));
     items
+}
+
+/// The companions that can get the selected item. The character keeps an item that it wears, and
+/// a temporary item.
+fn give_offers(snap: &SceneSnapshot, ui: &BagUi) -> Vec<kuluu_snapshot::CompanionEntry> {
+    match (picked_item(snap, ui), snap.self_char_id) {
+        (Some(item), Some(own)) if !item.locked && !is_temporary(&item) && !ui.confirm_drop => {
+            give_targets(&snap.companions, own)
+        }
+        _ => Vec::new(),
+    }
 }
 
 fn bag_capacity(snap: &SceneSnapshot) -> usize {
@@ -533,10 +570,10 @@ fn offer_for_item(
 }
 
 fn picked_item(snap: &SceneSnapshot, ui: &BagUi) -> Option<InventoryItem> {
-    let (index, item_no) = ui.item?;
+    let (container, index, item_no) = ui.item?;
     bag_items(snap)
         .into_iter()
-        .find(|item| item.index == index && item.item_no == item_no)
+        .find(|item| item.container == container && item.index == index && item.item_no == item_no)
 }
 
 fn offer(snap: &SceneSnapshot, ui: &BagUi, target: Option<u32>) -> Offer {
@@ -596,6 +633,12 @@ pub fn bag_input_system(
             let _ = cmd_tx.0.try_send(command);
         }
     };
+    if next.open && !ui.open {
+        // The buttons that give an item need the characters that are with the player.
+        send(AgentCommand::Companion {
+            request: CompanionRequest::List,
+        });
+    }
     if next.open && ui.open {
         let items = bag_items(snap);
         if next.item.is_some() && picked_item(snap, &next).is_none() {
@@ -607,7 +650,7 @@ pub fn bag_input_system(
         let button_under = under.0.iter().find_map(|e| buttons.get(*e).ok()).copied();
         let now = time.elapsed_secs_f64();
         if let (Some(item), true) = (cell_under.and_then(|c| items.get(c.0)), left || right) {
-            let key = Some((item.index, item.item_no));
+            let key = Some((item.container, item.index, item.item_no));
             next.confirm_drop = false;
             if right {
                 next.item = key;
@@ -654,6 +697,23 @@ pub fn bag_input_system(
                             next.slot = None;
                         }
                     }
+                }
+                BagButton::Give(index) => {
+                    let target = give_offers(snap, &next).get(index).cloned();
+                    if let (Some(item), Some(target), Some(own)) =
+                        (picked_item(snap, &next), target, snap.self_char_id)
+                    {
+                        send(AgentCommand::Companion {
+                            request: CompanionRequest::Give {
+                                from: own,
+                                container: item.container,
+                                slot: item.index,
+                                quantity: 0,
+                                to: target.char_id,
+                            },
+                        });
+                    }
+                    next.item = None;
                 }
                 BagButton::Drop => next.confirm_drop = next.item.is_some(),
                 BagButton::DropNo => next.confirm_drop = false,
@@ -708,7 +768,7 @@ fn foot(snap: &SceneSnapshot, ui: &BagUi, target: Option<u32>) -> Foot {
     Foot {
         line,
         primary,
-        drop: item.is_some_and(|item| !item.locked),
+        drop: item.is_some_and(|item| !item.locked && !is_temporary(&item)),
         confirm: false,
     }
 }
@@ -797,7 +857,11 @@ pub fn update_bag(
     }
     let snap = &scene.snapshot;
     let items = bag_items(snap);
-    let shown = bag_capacity(snap).max(items.len()).min(BAG_CELLS);
+    let temporary = items.iter().filter(|item| is_temporary(item)).count();
+    let shown = (bag_capacity(snap) + temporary)
+        .max(items.len())
+        .min(BAG_CELLS);
+    let offers = give_offers(snap, &ui);
     let goes_in_slot = |item: &InventoryItem| match ui.slot {
         Some(slot) => {
             equip_info::lookup(item.item_no).is_some_and(|info| equip_info::fits_slot(&info, slot))
@@ -806,10 +870,15 @@ pub fn update_bag(
     };
 
     if let Ok(mut text) = texts.p0().single_mut() {
+        let temporary_part = match temporary {
+            0 => String::new(),
+            count => format!("   {count} temporary"),
+        };
         let line = format!(
-            "{} of {} places   {} gil",
-            items.len(),
+            "{} of {} places{}   {} gil",
+            items.len() - temporary,
             bag_capacity(snap),
+            temporary_part,
             group_digits(current_gil(snap))
         );
         set_text(&mut text, line);
@@ -824,12 +893,23 @@ pub fn update_bag(
             BagButton::Primary => foot.primary.is_some(),
             BagButton::Drop => foot.drop,
             BagButton::DropYes | BagButton::DropNo => foot.confirm,
+            BagButton::Give(index) => offers.get(*index).is_some(),
         };
         set_display(&mut node, visible);
     }
     for (button, mut text) in &mut texts.p3() {
-        if let (BagButton::Primary, Some(label)) = (button, foot.primary) {
-            set_text(&mut text, label.to_string());
+        match button {
+            BagButton::Primary => {
+                if let Some(label) = foot.primary {
+                    set_text(&mut text, label.to_string());
+                }
+            }
+            BagButton::Give(index) => {
+                if let Some(entry) = offers.get(*index) {
+                    set_text(&mut text, format!("Give to {}", entry.name));
+                }
+            }
+            _ => {}
         }
     }
     for (cell, mut node) in &mut nodes.p1() {
@@ -859,7 +939,8 @@ pub fn update_bag(
     }
     for (entity, cell, mut fill, mut edge) in &mut fills.p0() {
         let item = items.get(cell.0);
-        let picked = item.is_some_and(|item| ui.item == Some((item.index, item.item_no)));
+        let picked =
+            item.is_some_and(|item| ui.item == Some((item.container, item.index, item.item_no)));
         let wanted = if picked {
             CELL_PICKED
         } else if item.is_some() && under.0.contains(&entity) {
@@ -868,8 +949,12 @@ pub fn update_bag(
             palette::WELL
         };
         set_colour(&mut fill.0, wanted);
-        let worn = item.is_some_and(|item| worn_slot(snap, item).is_some());
-        set_edge(&mut edge, if worn { palette::EDGE } else { Color::NONE });
+        let wanted = match item {
+            Some(item) if is_temporary(item) => palette::NOTICE,
+            Some(item) if worn_slot(snap, item).is_some() => palette::EDGE,
+            _ => Color::NONE,
+        };
+        set_edge(&mut edge, wanted);
     }
     for (entity, gear, mut fill, mut edge) in &mut fills.p1() {
         let picked = ui.slot == Some(gear.0);
@@ -889,15 +974,22 @@ pub fn update_bag(
 }
 
 /// The item that the description is for: the item under the pointer, then the selected item, then
-/// the item in the selected equipment slot. The second value is the bag slot, when there is one.
+/// the item in the selected equipment slot. The second value is the container and the slot, when
+/// there is one.
 fn described(
     snap: &SceneSnapshot,
     ui: &BagUi,
     cell_under: Option<usize>,
     gear_under: Option<u8>,
-) -> Option<(u16, Option<u8>, u32)> {
+) -> Option<(u16, Option<(u8, u8)>, u32)> {
     let items = bag_items(snap);
-    let of_item = |item: &InventoryItem| (item.item_no, Some(item.index), item.quantity);
+    let of_item = |item: &InventoryItem| {
+        (
+            item.item_no,
+            Some((item.container, item.index)),
+            item.quantity,
+        )
+    };
     let of_slot = |slot: u8| snap.equipped[slot as usize].map(|item_no| (item_no, None, 1));
     cell_under
         .and_then(|place| items.get(place))
@@ -926,13 +1018,16 @@ pub fn update_bag_detail(
     let cell_under = under.0.iter().find_map(|e| cells.get(*e).ok()).map(|c| c.0);
     let gear_under = under.0.iter().find_map(|e| gears.get(*e).ok()).map(|g| g.0);
     let (title, lines) = match described(snap, &ui, cell_under, gear_under) {
-        Some((item_no, index, quantity)) => {
-            let focused = index.map(|index| (LOC_INVENTORY, index));
+        Some((item_no, focused, quantity)) => {
             let (title, lines) = focus_detail(Some(item_no), focused, snap, &dat_root, &mut cache);
             let title = if quantity > 1 {
                 format!("{title} x{quantity}")
             } else {
                 title
+            };
+            let title = match focused {
+                Some((LOC_TEMPITEMS, _)) => format!("{title} (temporary)"),
+                _ => title,
             };
             (title, lines.join("\n"))
         }
@@ -1001,6 +1096,27 @@ mod tests {
     }
 
     #[test]
+    fn the_temporary_items_come_last_and_have_no_drop() {
+        let mut dusty = held(1, POTION, 1);
+        dusty.container = LOC_TEMPITEMS;
+        let mut snap = snapshot(vec![held(2, SILVER_EARRING, 1)]);
+        snap.containers.push(ContainerView {
+            id: LOC_TEMPITEMS,
+            capacity: 16,
+            items: vec![dusty],
+        });
+        let order: Vec<u8> = bag_items(&snap).iter().map(|item| item.container).collect();
+        assert_eq!(order, vec![LOC_INVENTORY, LOC_TEMPITEMS]);
+        let picked = BagUi {
+            open: true,
+            item: Some((LOC_TEMPITEMS, 1, POTION)),
+            ..default()
+        };
+        assert!(!foot(&snap, &picked, None).drop);
+        assert!(give_offers(&snap, &picked).is_empty());
+    }
+
+    #[test]
     fn an_earring_goes_in_the_empty_ear_and_in_the_selected_ear() {
         let info = equip_info::lookup(SILVER_EARRING).expect("the earring is equipment");
         let mut worn = [None; GEAR_SLOTS];
@@ -1026,13 +1142,13 @@ mod tests {
         );
         let worn = BagUi {
             open: true,
-            item: Some((4, SILVER_EARRING)),
+            item: Some((LOC_INVENTORY, 4, SILVER_EARRING)),
             ..default()
         };
         assert!(!foot(&snap, &worn, None).drop, "a worn item has no drop");
         let asked = BagUi {
             open: true,
-            item: Some((5, POTION)),
+            item: Some((LOC_INVENTORY, 5, POTION)),
             confirm_drop: true,
             ..default()
         };

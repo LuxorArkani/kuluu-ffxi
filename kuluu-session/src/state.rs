@@ -2717,6 +2717,10 @@ impl SessionState {
                         }
                         entry.actions.extend_from_slice(actions);
                     }
+                    CompanionUpdate::Given { cause, .. } => {
+                        self.companions.gives = self.companions.gives.wrapping_add(1);
+                        self.companions.give_cause = *cause;
+                    }
                 }
                 true
             }

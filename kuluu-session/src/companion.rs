@@ -24,6 +24,11 @@ const KIND_BAG: u8 = 3;
 const KIND_RULES: u8 = 4;
 const KIND_ACTIONS: u8 = 5;
 const KIND_CONTROL: u8 = 6;
+const KIND_GIVEN: u8 = 7;
+
+const GIVEN_CAUSE_OFFSET: usize = 2;
+const GIVEN_FROM_OFFSET: usize = 4;
+const GIVEN_TO_OFFSET: usize = 8;
 
 const CONTROL_ID_OFFSET: usize = 4;
 const CONTROL_OLD_ID_OFFSET: usize = 8;
@@ -90,6 +95,15 @@ pub enum CompanionRequest {
     SetRule { char_id: u32, rule: CompanionRule },
     /// Remove one rule of one character of the account.
     RemoveRule { char_id: u32, slot: u8 },
+    /// Move one item to the main bag of one more character of the team. Quantity 0 is all of
+    /// the items in the slot.
+    Give {
+        from: u32,
+        container: u8,
+        slot: u8,
+        quantity: u32,
+        to: u32,
+    },
 }
 
 impl CompanionRequest {
@@ -117,6 +131,13 @@ impl CompanionRequest {
             CompanionRequest::RemoveRule { char_id, slot } => {
                 format!("!!gambitdel {char_id} {slot}")
             }
+            CompanionRequest::Give {
+                from,
+                container,
+                slot,
+                quantity,
+                to,
+            } => format!("!!give {from} {container} {slot} {quantity} {to}"),
         }
     }
 }
@@ -146,6 +167,12 @@ pub enum CompanionUpdate {
         char_id: u32,
         part: u8,
         actions: Vec<CompanionAction>,
+    },
+    /// The answer to a request to give an item. Cause 0 is an item that moved.
+    Given {
+        cause: u8,
+        from: u32,
+        to: u32,
     },
 }
 
@@ -302,6 +329,11 @@ pub fn decode(body: &[u8]) -> Option<CompanionUpdate> {
                 rules,
             })
         }
+        KIND_GIVEN => Some(CompanionUpdate::Given {
+            cause: *body.get(GIVEN_CAUSE_OFFSET)?,
+            from: u32_at(body, GIVEN_FROM_OFFSET)?,
+            to: u32_at(body, GIVEN_TO_OFFSET)?,
+        }),
         KIND_ACTIONS => {
             let mut actions = Vec::with_capacity(count);
             for index in 0..count {
@@ -548,6 +580,31 @@ mod tests {
                 item_id: 4112,
                 quantity: 12
             }]
+        );
+    }
+
+    #[test]
+    fn the_give_line_and_its_answer() {
+        let give = CompanionRequest::Give {
+            from: 2,
+            container: 0,
+            slot: 7,
+            quantity: 0,
+            to: 5,
+        };
+        assert_eq!(give.line(), "!!give 2 0 7 0 5");
+        let mut body = vec![0u8; 12];
+        body[KIND_OFFSET] = KIND_GIVEN;
+        body[GIVEN_CAUSE_OFFSET] = 3;
+        body[GIVEN_FROM_OFFSET..GIVEN_FROM_OFFSET + 4].copy_from_slice(&2u32.to_le_bytes());
+        body[GIVEN_TO_OFFSET..GIVEN_TO_OFFSET + 4].copy_from_slice(&5u32.to_le_bytes());
+        assert_eq!(
+            decode(&body),
+            Some(CompanionUpdate::Given {
+                cause: 3,
+                from: 2,
+                to: 5
+            })
         );
     }
 
