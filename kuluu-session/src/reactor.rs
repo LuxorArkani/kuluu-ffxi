@@ -244,6 +244,10 @@ pub struct Reactor {
     zoneline_prev_pos: Option<Vec3>,
 
     needs_zone_seed: bool,
+    /// Enhanced (Arkanum companions): the player took control of a different character, and the
+    /// zone-in for it is in progress. The reactor takes the fight of that character from the
+    /// server, and the zone-in does not clear it.
+    swap_in_progress: bool,
 
     reactor_override: Option<ReactorOverride>,
 
@@ -282,6 +286,7 @@ impl Reactor {
             zoneline_trigger_latched: None,
             zoneline_prev_pos: None,
             needs_zone_seed: false,
+            swap_in_progress: false,
             reactor_override: None,
             target_locked: automates_player_input,
             engage_wait: Duration::ZERO,
@@ -520,6 +525,33 @@ impl Reactor {
             self.needs_zone_seed = true;
         }
 
+        // The goal was that of the character that the player left.
+        if matches!(ev, AgentEvent::ControlSwapped { .. }) {
+            self.swap_in_progress = true;
+            self.goal = Goal::Idle;
+            out.push(AgentEvent::ReactorGoalChanged {
+                goal: snapshot_goal(&self.goal),
+            });
+        }
+        // The login of the new character names its enemy when it fights. The character keeps
+        // that fight: only its controller changed.
+        if self.swap_in_progress {
+            if let AgentEvent::EntityUpserted { entity, .. } = ev {
+                if Some(entity.id) == self.state.char_id {
+                    self.swap_in_progress = false;
+                    if entity.bt_target_id != 0 {
+                        self.goal = Goal::Engaged {
+                            target_id: entity.bt_target_id,
+                            attack_issued: true,
+                        };
+                        out.push(AgentEvent::ReactorGoalChanged {
+                            goal: snapshot_goal(&self.goal),
+                        });
+                    }
+                }
+            }
+        }
+
         // Emit (don't just set) the reset: a silent reset left the folded
         // current_goal stuck at Engaged across a death / home-point warp.
         let died = matches!(
@@ -528,9 +560,8 @@ impl Reactor {
                 seconds_until_homepoint: Some(_)
             }
         );
-        if (died || matches!(ev, AgentEvent::ZoneChanged { .. }))
-            && !matches!(self.goal, Goal::Idle)
-        {
+        let zoned = matches!(ev, AgentEvent::ZoneChanged { .. }) && !self.swap_in_progress;
+        if (died || zoned) && !matches!(self.goal, Goal::Idle) {
             self.goal = Goal::Idle;
             out.push(AgentEvent::ReactorGoalChanged {
                 goal: snapshot_goal(&self.goal),

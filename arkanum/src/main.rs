@@ -302,6 +302,7 @@ fn main() -> Result<()> {
             targeting::tab_system,
             targeting::escape_system,
             targeting::drop_lost_target_system,
+            targeting::swap_target_system,
             kuluu::view_native::input::dispatch_target_change_system,
             target_frame::update_target_frame,
             target_frame::update_notice,

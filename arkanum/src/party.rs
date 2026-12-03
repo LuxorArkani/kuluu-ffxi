@@ -6,6 +6,11 @@
 //! party. An invitation from a different player shows as a window with the two
 //! answers. Each command that this module sends is one that the engine already
 //! sends.
+//!
+//! A party member that is a companion of the player has one more entry: take
+//! control. The F2 key does the same for the first other member of the party.
+//! The server does the swap only for a companion, and ignores the request for
+//! each other player.
 
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -37,13 +42,15 @@ const ENTRY_RADIUS_PX: f32 = 4.0;
 /// The menu is over each window but the game menu.
 const MENU_LAYER: i32 = 6;
 /// The largest number of entries that a menu has.
-const MENU_SLOTS: usize = 3;
+const MENU_SLOTS: usize = 4;
 const ENTRY_IDLE: Color = Color::srgba(1.0, 1.0, 1.0, 0.06);
 const ENTRY_HOVER: Color = Color::srgba(0.71, 0.64, 0.48, 0.35);
 
 /// One entry of the menu of a player.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Act {
+    /// Take control of this character. The server does this only for a companion.
+    Control,
     Invite,
     Tell,
     MakeLeader,
@@ -54,6 +61,7 @@ enum Act {
 impl Act {
     fn label(self) -> &'static str {
         match self {
+            Act::Control => "Take control",
             Act::Invite => "Invite to party",
             Act::Tell => "Send a tell",
             Act::MakeLeader => "Make party leader",
@@ -239,8 +247,8 @@ fn entries(snap: &SceneSnapshot, id: u32) -> Vec<Act> {
     }
     let member = in_party && snap.party.iter().any(|member| member.id == id);
     match (member, leads(snap)) {
-        (true, true) => vec![Act::Tell, Act::MakeLeader, Act::Kick],
-        (true, false) => vec![Act::Tell],
+        (true, true) => vec![Act::Control, Act::Tell, Act::MakeLeader, Act::Kick],
+        (true, false) => vec![Act::Control, Act::Tell],
         // Only the leader of a party can invite a player to it.
         (false, false) if in_party => vec![Act::Tell],
         (false, _) => vec![Act::Invite, Act::Tell],
@@ -282,9 +290,28 @@ fn command(snap: &SceneSnapshot, act: Act, subject: &Subject) -> Option<AgentCom
             name: subject.name.clone(),
         },
         Act::Leave => PartyOp::Leave,
+        Act::Control => {
+            return Some(AgentCommand::SwapControl {
+                char_id: subject.id,
+                name: subject.name.clone(),
+            })
+        }
         Act::Tell => return None,
     };
     Some(AgentCommand::Party { op })
+}
+
+/// The first member of the party that is not the character of the player.
+fn first_other_member(snap: &SceneSnapshot) -> Option<Subject> {
+    snap.party
+        .iter()
+        .find(|member| member.id != 0 && Some(member.id) != snap.self_char_id)
+        .and_then(|member| {
+            Some(Subject {
+                id: member.id,
+                name: name_of(snap, member.id)?,
+            })
+        })
 }
 
 /// The invitation that waits for an answer.
@@ -329,6 +356,14 @@ pub fn party_input_system(
     let right = mouse.just_released(MouseButton::Right)
         && !pointer.right_dragged
         && !pointer.right_drag_ended;
+
+    if focus.world_has_keys() && keys.just_pressed(KeyCode::F2) {
+        if let Some(subject) = first_other_member(snap) {
+            if let Some(command) = command(snap, Act::Control, &subject) {
+                send(command);
+            }
+        }
+    }
 
     if let Some(id) = next.request.take() {
         let cursor = window
@@ -528,12 +563,12 @@ mod tests {
         let leader = snapshot(vec![member(OWN, true), member(FRIEND, false)]);
         assert_eq!(
             entries(&leader, FRIEND),
-            vec![Act::Tell, Act::MakeLeader, Act::Kick]
+            vec![Act::Control, Act::Tell, Act::MakeLeader, Act::Kick]
         );
         assert_eq!(entries(&leader, STRANGER), vec![Act::Invite, Act::Tell]);
         assert_eq!(entries(&leader, OWN), vec![Act::Leave]);
         let follower = snapshot(vec![member(OWN, false), member(FRIEND, true)]);
-        assert_eq!(entries(&follower, FRIEND), vec![Act::Tell]);
+        assert_eq!(entries(&follower, FRIEND), vec![Act::Control, Act::Tell]);
         assert_eq!(entries(&follower, STRANGER), vec![Act::Tell]);
     }
 

@@ -30,6 +30,8 @@ const TAB_CONE_COSINE: f32 = 0.5;
 const DOUBLE_CLICK_SECS: f64 = 0.4;
 /// A notice stays on the screen for this time.
 const NOTICE_SECS: f64 = 3.0;
+/// After a swap of control, the program waits this long for the fight of the new character.
+const SWAP_ADOPT_SECS: f64 = 3.0;
 
 /// A short line for the player, such as the reason that an action did not start.
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
@@ -265,6 +267,42 @@ pub fn escape_system(
         target.id = None;
     } else {
         menu.open = true;
+    }
+}
+
+/// The character that the player controls, and the wait for its fight after a swap.
+#[derive(Default)]
+pub struct SwapWatch {
+    own: Option<u32>,
+    /// The time until which the program takes the enemy of the new character as the target.
+    adopt_until: Option<f64>,
+}
+
+/// After a swap of control, the old target is wrong: it was the character that the player now
+/// controls. The target becomes the enemy that the new character fights, or nothing.
+pub fn swap_target_system(
+    scene: Res<SceneState>,
+    time: Res<Time<Real>>,
+    mut target: ResMut<Target>,
+    mut watch: Local<SwapWatch>,
+) {
+    let snap = &scene.snapshot;
+    let now = time.elapsed_secs_f64();
+    if watch.own != snap.self_char_id {
+        if watch.own.is_some() && snap.self_char_id.is_some() {
+            target.id = None;
+            watch.adopt_until = Some(now + SWAP_ADOPT_SECS);
+        }
+        watch.own = snap.self_char_id;
+    }
+    let Some(until) = watch.adopt_until else {
+        return;
+    };
+    if let Some(enemy) = engaged(snap) {
+        target.id = Some(enemy);
+        watch.adopt_until = None;
+    } else if now > until {
+        watch.adopt_until = None;
     }
 }
 
