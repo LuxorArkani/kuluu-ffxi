@@ -18,6 +18,7 @@ mod menu;
 mod movement;
 mod party;
 mod portrait;
+mod sheet;
 mod shop;
 mod target_frame;
 mod targeting;
@@ -183,6 +184,7 @@ fn main() -> Result<()> {
         .init_resource::<party::PlayerMenu>()
         .init_resource::<defeat::DefeatUi>()
         .init_resource::<book::BookUi>()
+        .init_resource::<sheet::SheetUi>()
         .init_resource::<menu::GameMenu>();
     kuluu::view_native::action_bar::register_store(&mut app);
 
@@ -211,7 +213,12 @@ fn main() -> Result<()> {
     );
     app.add_systems(
         Startup,
-        (defeat::spawn_defeat, loot::spawn_loot, book::spawn_book),
+        (
+            defeat::spawn_defeat,
+            loot::spawn_loot,
+            book::spawn_book,
+            sheet::spawn_sheet,
+        ),
     );
     app.add_systems(
         Update,
@@ -277,6 +284,8 @@ fn main() -> Result<()> {
             loot::update_loot,
             book::book_input_system,
             book::update_book,
+            sheet::sheet_input_system,
+            sheet::update_sheet,
         )
             .chain()
             .run_if(in_world)
