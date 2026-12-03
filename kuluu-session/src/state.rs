@@ -2608,6 +2608,11 @@ impl SessionState {
                 self.party_invite.clone_from(invite);
                 changed
             }
+            AgentEvent::ControlSwapped { char_id, character } => {
+                self.char_id = Some(*char_id);
+                self.character = Some(character.clone());
+                true
+            }
             AgentEvent::MogHouse2fUnlockUpdated { unlocked } => {
                 let changed = self.mh_2f_unlocked != Some(*unlocked);
                 self.mh_2f_unlocked = Some(*unlocked);
@@ -3042,6 +3047,12 @@ pub enum AgentEvent {
 
     PartyInviteChanged {
         invite: Option<PartyInvite>,
+    },
+
+    /// Enhanced (Arkanum companion experiment): the session now plays this character.
+    ControlSwapped {
+        char_id: u32,
+        character: String,
     },
 
     MogHouse2fUnlockUpdated {
@@ -3769,6 +3780,14 @@ pub enum AgentCommand {
     RequestEmoteList,
 
     ReturnToHomePoint,
+
+    /// Enhanced (Arkanum companion experiment): take control of the companion character. The
+    /// session asks the server for the swap and then logs in to the zone again as that
+    /// character, on the same connection.
+    SwapControl {
+        char_id: u32,
+        name: String,
+    },
 
     SetFps {
         max: u32,

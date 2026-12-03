@@ -47,6 +47,8 @@ const INPUT_MAX_CHARS: usize = 120;
 /// The chat kind of the Say channel on the wire.
 const CHAT_KIND_SAY: u8 = 0;
 const CARET: &str = "_";
+/// The command of the companion experiment that takes control of the targeted player.
+const SWAP_COMMAND: &str = "/swap";
 const HINT: &str = "Press Space or Enter to chat, / for a command";
 const TAB_IDLE: Color = Color::srgba(1.0, 1.0, 1.0, 0.06);
 const TAB_ACTIVE: Color = Color::srgba(0.71, 0.64, 0.48, 0.35);
@@ -379,6 +381,36 @@ impl Commander<'_> {
                     text: line.to_string(),
                 },
             );
+            return;
+        }
+        if let Some(rest) = line.strip_prefix(SWAP_COMMAND) {
+            // The companion experiment: take control of the targeted player.
+            let snap = &scene.snapshot;
+            let target = self
+                .target
+                .id
+                .and_then(|id| snap.entities.iter().find(|e| e.id == id))
+                .filter(|e| e.kind == kuluu_snapshot::EntityKind::Pc);
+            match target {
+                Some(entity) => {
+                    let typed = rest.trim();
+                    let name = if typed.is_empty() {
+                        entity.name.clone().unwrap_or_default()
+                    } else {
+                        typed.to_string()
+                    };
+                    send(
+                        scene,
+                        cmd_tx,
+                        AgentCommand::SwapControl {
+                            char_id: entity.id,
+                            name,
+                        },
+                    );
+                }
+                None => scene
+                    .push_local_toast(system_chat_line("Target your companion first.".to_string())),
+            }
             return;
         }
         let snap = &scene.snapshot;

@@ -186,9 +186,19 @@ struct KeyItemTableFlags {
     look_flags: [u32; decode::ScenarioItem::WORDS],
 }
 
+/// The Say line that asks the Arkanum server module for the swap of control.
+const SWAP_REQUEST_LINE: &str = "!!swap";
+
 #[derive(Debug)]
 enum MapOutcome {
     Disconnected,
+
+    /// The player took control of the companion. The next map session is on the same
+    /// connection and in the same zone, as this character.
+    Swap {
+        char_id: u32,
+        name: String,
+    },
 
     Reconnect {
         new_addr: std::net::SocketAddr,
@@ -300,7 +310,7 @@ pub async fn run(
         CharSelection::Id(_) => &handoff.character_name,
         CharSelection::Name(n) => n,
     };
-    let bootstrap = BootstrapArgs {
+    let mut bootstrap = BootstrapArgs {
         char_id: resolved_char_id,
         char_name: char_name_for_bootstrap,
         account_name: &cfg.user,
@@ -348,6 +358,24 @@ pub async fn run(
 
         match outcome {
             MapOutcome::Disconnected => return Ok(()),
+            MapOutcome::Swap { char_id, name } => {
+                // The name lives as long as the session. A swap is rare, so the leak is small.
+                let name: &'static str = Box::leak(name.into_boxed_str());
+                bootstrap.char_id = char_id;
+                bootstrap.char_name = name;
+                // The key stays: the server keeps the connection and changes its character.
+                map.retarget(map.server_addr(), current_seed);
+                tracing::info!(
+                    char_id,
+                    name,
+                    "control swapped; zone-in repeated as the companion"
+                );
+                let _ = event_tx.send(AgentEvent::ControlSwapped {
+                    char_id,
+                    character: name.to_string(),
+                });
+                emit_stage(&event_tx, Stage::Zoning);
+            }
             MapOutcome::Reconnect {
                 new_addr,
                 via_zoneline,
@@ -2821,6 +2849,7 @@ async fn keepalive_loop(
     let mut tick = tokio::time::interval(SESSION_TICK_PERIOD);
     tick.tick().await;
     let mut reconnect_addr: Option<std::net::SocketAddr> = None;
+    let mut swap_to: Option<(u32, String)> = None;
 
     let mut reconnect_via_zoneline: Option<u32> = None;
     let mut terminal_disconnect = false;
@@ -3248,6 +3277,20 @@ async fn keepalive_loop(
                     Some(AgentCommand::Disconnect) => {
                         let _ = event_tx.send(AgentEvent::Disconnected { reason: "agent requested disconnect".into() });
                         break;
+                    }
+                    Some(AgentCommand::SwapControl { char_id, name }) => {
+                        // The server module reads this line and does not show it to players.
+                        let payload = build_subpacket_chat(sub_seq, 0, SWAP_REQUEST_LINE);
+                        sub_seq = sub_seq.wrapping_add(1);
+                        if let Err(e) = map
+                            .send_encrypted(&payload, datagram_header_id(sub_seq), server_last_seq)
+                            .await
+                        {
+                            tracing::warn!(error = %e, "swap request send failed");
+                        } else {
+                            swap_to = Some((char_id, name));
+                            break;
+                        }
                     }
                     Some(AgentCommand::ReqLogout { kind }) => {
                         last_reqlogout_shutdown = matches!(
@@ -5353,7 +5396,9 @@ async fn keepalive_loop(
         &event_tx,
     );
 
-    if let Some(addr) = reconnect_addr {
+    if let Some((char_id, name)) = swap_to {
+        Ok(MapOutcome::Swap { char_id, name })
+    } else if let Some(addr) = reconnect_addr {
         Ok(MapOutcome::Reconnect {
             new_addr: addr,
             via_zoneline: reconnect_via_zoneline,
