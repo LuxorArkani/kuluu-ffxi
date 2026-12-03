@@ -9,7 +9,7 @@ use bevy::math::{Vec2, Vec3};
 use ffxi_dat::mzb::NO_SUB_AREA_LINK;
 use kuluu_render::dat_mzb::{MzbCollisionBlock, MzbCollisionGeometry};
 
-use super::consts::{FallModel, STEP_MAX};
+use super::consts::{FallModel, STEP_MAX, VOID_FALL_MAX};
 use super::obstacles::{DoorObstacle, MobObstacle, ObstacleSet};
 use super::step::step;
 use super::{HorizontalOutcome, VerticalDecision, Walker};
@@ -1886,4 +1886,57 @@ fn horizontal_outcome_actor_contact_carries_the_mob() {
         }
         other => panic!("mob overlap must be ActorContact, got {other:?}"),
     }
+}
+
+/// A walk into a hole with no floor goes back to the edge: the body does not
+/// fall for ever.
+#[test]
+fn a_hole_with_no_floor_gives_the_footing_back() {
+    let g = hole(2.0, 1.5, None);
+    let t = walk(
+        &g,
+        &ObstacleSet::default(),
+        (0.5, 0.0, 0.0),
+        (1.0, 0.0),
+        4.0,
+        60.0,
+        RUN,
+    );
+    let lowest = ys(&t).into_iter().fold(0.0, f32::min);
+    assert!(lowest > -2.0 * VOID_FALL_MAX, "fell to {lowest:.2}");
+}
+
+/// A seed below all the floors (a position that the server kept from an old
+/// fall) comes up to the floor of its column.
+#[test]
+fn a_seed_below_the_world_comes_up_to_the_floor() {
+    let t = walk(
+        &flat_with_wall(50.0, 2.0, NO_SUB_AREA_LINK),
+        &ObstacleSet::default(),
+        (0.0, 0.0, 30.0),
+        (0.0, 0.0),
+        0.5,
+        60.0,
+        RUN,
+    );
+    let (_, _, z) = t.last().unwrap().0;
+    assert!(z.abs() < 1e-3, "still at wire z {z:.2}");
+}
+
+/// A bank that is too steep to stand on is not a way up: the walk stays at
+/// the height of its last footing.
+#[test]
+fn an_oblique_walk_does_not_climb_a_steep_bank() {
+    let g = ramp(0.0, 4.0, 4.0 * 50f32.to_radians().tan());
+    let t = walk(
+        &g,
+        &ObstacleSet::default(),
+        (-1.0, -5.0, 0.0),
+        (0.6, 0.8),
+        3.0,
+        60.0,
+        RUN,
+    );
+    let highest = ys(&t).into_iter().fold(0.0, f32::max);
+    assert!(highest < STEP_MAX, "climbed to {highest:.2}");
 }

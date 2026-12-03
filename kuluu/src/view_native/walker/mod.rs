@@ -98,6 +98,10 @@ pub struct Walker {
     /// Slew-limited envelope gradient carried across ticks: a
     /// wobbly estimate or a fast 180 can't spike g.
     pub grad: bevy::math::Vec2,
+    /// The feet position (bevy) of the last tick that stood on a floor. A face
+    /// that is too steep to stand on does not lift the feet above it, and a
+    /// body with no surface below goes back to it.
+    pub footing: Option<bevy::math::Vec3>,
 }
 
 /// One tick's outcome. `dx`/`dy` are the allowed horizontal displacement in

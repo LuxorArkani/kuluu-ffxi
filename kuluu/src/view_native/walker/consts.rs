@@ -106,6 +106,10 @@ pub const CONTACT_BLOCK_TICKS: f32 = 30.0;
 /// side rather than re-typed.
 pub const CONTACT_TICKS_PER_SEC: f32 = crate::view_native::input::RETAIL_MOVE_TICKS_PER_SEC;
 
+/// How far a body falls above nothing before it goes back to its last footing,
+/// yalms. Tuning knob.
+pub const VOID_FALL_MAX: f32 = 8.0;
+
 /// Falling: retail's fall, read from
 /// research/XIClient/src/XIClient/source/World/Actor/CollidableActor.cpp
 /// CollidableActor::OnMove: the actor carries a downward step that grows by

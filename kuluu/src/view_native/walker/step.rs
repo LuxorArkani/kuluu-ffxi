@@ -221,6 +221,102 @@ fn landing_floor(sampler: &impl Sampler, xz: Vec2, y_lo: f32, y_hi: f32) -> Opti
     best
 }
 
+/// The face that the move `from` -> `to` of an airborne tick put the feet into,
+/// or `None` when the feet stay above the ground.
+///
+/// The swept band of [`landing_floor`] stops at the feet, so it misses a face
+/// that rises as the body moves into it, and after that the body is below the
+/// ground for ever. The face counts when its plane is below the feet at `from`,
+/// or when the ground at `from` is within one step: the edge of a floor across
+/// a hole is neither, and the body falls past it.
+fn face_entered(
+    geom: &MzbCollisionGeometry,
+    from: Vec2,
+    to: Vec2,
+    feet_y: f32,
+) -> Option<(f32, Vec3)> {
+    let run = (to - from).length();
+    let (height, normal) = geom
+        .ground_raycast_all(to)
+        .into_iter()
+        .find(|(h, n)| n.y > 0.0 && *h <= feet_y + STEP_MAX)
+        .filter(|(h, _)| *h > feet_y)?;
+    let rise = run * Vec2::new(normal.x, normal.z).length() / normal.y;
+    let crossed = height - feet_y <= rise + CHAIN_CEILING_EPS
+        || geom
+            .highest_up_facing_hit_in_slab(from, feet_y - STEP_MAX, feet_y + STEP_MAX)
+            .is_some();
+    crossed.then_some((height, normal))
+}
+
+/// True when the geometry has no surface below the footprint at `xz`.
+fn void_below(geom: &MzbCollisionGeometry, xz: Vec2, feet_y: f32) -> bool {
+    field::support_positions(xz).into_iter().all(|p| {
+        geom.highest_up_facing_hit_in_slab(p, f32::NEG_INFINITY, feet_y)
+            .is_none()
+    })
+}
+
+/// Where a body that falls above nothing goes: its last footing after
+/// `VOID_FALL_MAX`, or the nearest floor of its column when it never had one
+/// (a bad seed from the server).
+fn void_recovery(
+    geom: &MzbCollisionGeometry,
+    footing: Option<Vec3>,
+    xz: Vec2,
+    feet_y: f32,
+) -> Option<Vec3> {
+    if !void_below(geom, xz, feet_y) {
+        return None;
+    }
+    match footing {
+        Some(f) => (f.y - feet_y > VOID_FALL_MAX).then_some(f),
+        None => geom
+            .ground_nearest(xz, feet_y)
+            .map(|y| Vec3::new(xz.x, y, xz.y)),
+    }
+}
+
+/// One airborne tick: the column that the body goes to, and the height at which
+/// it lands there or `None` while it falls.
+///
+/// A face that is too steep to stand on does not lift the feet above the last
+/// footing, because a steep bank is not a way up: that move does not happen, and
+/// feet that are already a little in the bank keep their height.
+fn air_pass(
+    sampler: &impl Sampler,
+    geom: &MzbCollisionGeometry,
+    footing: Option<Vec3>,
+    from: Vec2,
+    to: Vec2,
+    feet_y: f32,
+    y_lo: f32,
+) -> (Vec2, Option<f32>) {
+    let mut to = to;
+    if let Some((height, normal)) = face_entered(geom, from, to, feet_y) {
+        let top = footing.map_or(height, |f| f.y.max(feet_y));
+        if normal.y >= FLOOR_COS || height <= top + CHAIN_CEILING_EPS {
+            return (to, Some(height));
+        }
+        if geom
+            .highest_up_facing_hit_in_slab(from, feet_y, feet_y + STEP_MAX)
+            .is_some()
+        {
+            return (from, Some(feet_y));
+        }
+        to = from;
+    }
+    let landing = landing_floor(sampler, to, y_lo, feet_y)
+        .or_else(|| geom.highest_up_facing_hit_in_slab(to, y_lo, feet_y));
+    if landing.is_some() {
+        return (to, landing);
+    }
+    match void_recovery(geom, footing, to, feet_y) {
+        Some(back) => (Vec2::new(back.x, back.z), Some(back.y)),
+        None => (to, None),
+    }
+}
+
 /// Retail's contact test over the tick's mob circles (research/XIClient/src/XIClient/source/World/Actor/ControllableActor.cpp
 /// ControllableActor::CheckContactActor): true when this tick's movement must
 /// be dropped.
@@ -281,7 +377,9 @@ fn contact_blocks(
 /// not landed is not a ledge. A landing sets y to the floor that entered the
 /// swept band [y_new, feet_y]: a bank too steep to stand on still stops the
 /// fall at the feet column, retail's sphere query colliding with every
-/// polygon, so nothing falls through. A missed support from rest (a ledge,
+/// polygon, so nothing falls through. A face that the move of the
+/// tick goes into stops it too (`face_entered`), and a body above nothing goes
+/// back to its last footing (`void_recovery`). A missed support from rest (a ledge,
 /// a hole wider than the footprint) enters Airborne holding height this
 /// tick; the fall starts next. Grounded merges toward the target at
 /// speed_yps * dt per tick — the whole blend model — sampling the field
@@ -370,51 +468,47 @@ pub fn step(
     let grounded_now = probe.grounded;
 
     let mut y_new = feet_y;
-    let decision = if was_airborne {
+    let walking = if want_len > 1e-6 {
+        WalkMode::Walking
+    } else {
+        WalkMode::Stopped
+    };
+    let decision = if was_airborne || !grounded_now {
         if !geometry_ready {
-            state.mode = if want_len > 1e-6 {
-                WalkMode::Walking
-            } else {
-                WalkMode::Stopped
-            };
+            state.mode = walking;
             VerticalDecision::NoGeometry
         } else {
-            let prev_vy = match state.mode {
-                WalkMode::Airborne { vy } => vy,
+            let vy = match state.mode {
+                WalkMode::Airborne { vy } => (vy - state.fall.g * dt).max(-state.fall.v_max),
                 _ => 0.0,
             };
-            let vy = (prev_vy - state.fall.g * dt).max(-state.fall.v_max);
-            y_new = feet_y + vy * dt;
-
-            match landing_floor(&sampler, new_xz, y_new, feet_y)
-                .or_else(|| geom.highest_up_facing_hit_in_slab(new_xz, y_new, feet_y))
-            {
+            let (pass, landing) = air_pass(
+                &sampler,
+                geom,
+                state.footing,
+                feet_xz,
+                new_xz,
+                feet_y,
+                feet_y + vy * dt,
+            );
+            if pass != new_xz {
+                d = pass - feet_xz;
+                outcome = HorizontalOutcome::WallHold {
+                    contact: Some(new_xz),
+                };
+            }
+            match landing {
                 Some(floor) => {
                     y_new = floor;
-                    state.mode = if want_len > 1e-6 {
-                        WalkMode::Walking
-                    } else {
-                        WalkMode::Stopped
-                    };
+                    state.mode = walking;
                     VerticalDecision::Landed
                 }
                 None => {
+                    y_new = feet_y + vy * dt;
                     state.mode = WalkMode::Airborne { vy };
                     VerticalDecision::Airborne { vy }
                 }
             }
-        }
-    } else if !grounded_now {
-        if !geometry_ready {
-            state.mode = if want_len > 1e-6 {
-                WalkMode::Walking
-            } else {
-                WalkMode::Stopped
-            };
-            VerticalDecision::NoGeometry
-        } else {
-            state.mode = WalkMode::Airborne { vy: 0.0 };
-            VerticalDecision::Airborne { vy: 0.0 }
         }
     } else {
         let v = speed_yps * dt;
@@ -527,6 +621,11 @@ pub fn step(
         }
         decision
     };
+
+    if grounded_now && !was_airborne {
+        let at = feet_xz + d;
+        state.footing = Some(Vec3::new(at.x, y_new, at.y));
+    }
 
     StepResult {
         dx: d.x,
