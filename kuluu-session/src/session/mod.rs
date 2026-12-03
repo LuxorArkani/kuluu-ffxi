@@ -3306,7 +3306,9 @@ async fn keepalive_loop(
                     }
                     Some(AgentCommand::SwapControl { char_id, name }) => {
                         // The server module reads this line and does not show it to players.
-                        let payload = build_subpacket_chat(sub_seq, 0, SWAP_REQUEST_LINE);
+                        // The line names the companion that the player takes control of.
+                        let line = format!("{SWAP_REQUEST_LINE} {char_id}");
+                        let payload = build_subpacket_chat(sub_seq, 0, &line);
                         sub_seq = sub_seq.wrapping_add(1);
                         if let Err(e) = map
                             .send_encrypted(&payload, datagram_header_id(sub_seq), server_last_seq)

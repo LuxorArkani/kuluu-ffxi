@@ -2659,8 +2659,14 @@ impl SessionState {
                             .retain(|old| old.char_id != sheet.char_id);
                         self.companions.sheets.push(sheet);
                     }
-                    CompanionUpdate::Rules { char_id, rules } => {
-                        self.companion_rules(*char_id).rules.clone_from(rules);
+                    CompanionUpdate::Rules {
+                        char_id,
+                        stance,
+                        rules,
+                    } => {
+                        let entry = self.companion_rules(*char_id);
+                        entry.stance = *stance;
+                        entry.rules.clone_from(rules);
                     }
                     CompanionUpdate::Actions {
                         char_id,

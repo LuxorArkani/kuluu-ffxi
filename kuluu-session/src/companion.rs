@@ -52,6 +52,7 @@ const BAG_CONTAINER_OFFSET: usize = 8;
 const BAG_FIRST_ENTRY: usize = 12;
 const BAG_ENTRY_SIZE: usize = 6;
 
+const RULES_STANCE_OFFSET: usize = 2;
 const RULES_ID_OFFSET: usize = 4;
 const RULES_FIRST_ENTRY: usize = 8;
 const RULES_ENTRY_SIZE: usize = 12;
@@ -71,8 +72,10 @@ pub enum CompanionRequest {
     View { char_id: u32 },
     /// Make that character the companion.
     Summon { char_id: u32 },
-    /// Send the companion away.
-    Dismiss,
+    /// Send one companion away.
+    Dismiss { char_id: u32 },
+    /// What one character of the account does in a fight when no client controls it.
+    Stance { char_id: u32, stance: u8 },
     /// The rules of one character of the account, and the actions that it can do.
     Rules { char_id: u32 },
     /// Set one rule of one character of the account.
@@ -88,10 +91,11 @@ impl CompanionRequest {
             CompanionRequest::List => "!!list".to_string(),
             CompanionRequest::View { char_id } => format!("!!view {char_id}"),
             CompanionRequest::Summon { char_id } => format!("!!summon {char_id}"),
-            CompanionRequest::Dismiss => "!!dismiss".to_string(),
+            CompanionRequest::Dismiss { char_id } => format!("!!dismiss {char_id}"),
+            CompanionRequest::Stance { char_id, stance } => format!("!!stance {char_id} {stance}"),
             CompanionRequest::Rules { char_id } => format!("!!gambits {char_id}"),
             CompanionRequest::SetRule { char_id, rule } => format!(
-                "!!gambit {char_id} {} {} {} {} {} {} {} {}",
+                "!!gambit {char_id} {} {} {} {} {} {} {} {} {}",
                 rule.slot,
                 u8::from(rule.enabled),
                 rule.target,
@@ -99,7 +103,8 @@ impl CompanionRequest {
                 rule.value,
                 rule.action_kind,
                 rule.action,
-                rule.wait
+                rule.wait,
+                rule.select
             ),
             CompanionRequest::RemoveRule { char_id, slot } => {
                 format!("!!gambitdel {char_id} {slot}")
@@ -125,6 +130,7 @@ pub enum CompanionUpdate {
     },
     Rules {
         char_id: u32,
+        stance: u8,
         rules: Vec<CompanionRule>,
     },
     /// The list of the actions comes in parts. Part 0 starts the list again.
@@ -236,10 +242,12 @@ pub fn decode(body: &[u8]) -> Option<CompanionUpdate> {
                     action_kind: entry[6],
                     action: u16_at(entry, 8)?,
                     wait: u16_at(entry, 10)?,
+                    select: entry[7],
                 });
             }
             Some(CompanionUpdate::Rules {
                 char_id: u32_at(body, RULES_ID_OFFSET)?,
+                stance: *body.get(RULES_STANCE_OFFSET)?,
                 rules,
             })
         }
@@ -251,6 +259,7 @@ pub fn decode(body: &[u8]) -> Option<CompanionUpdate> {
                 actions.push(CompanionAction {
                     kind: entry[0],
                     id: u16_at(entry, 2)?,
+                    select: entry[1],
                 });
             }
             Some(CompanionUpdate::Actions {
@@ -275,7 +284,18 @@ mod tests {
             CompanionRequest::Summon { char_id: 12 }.line(),
             "!!summon 12"
         );
-        assert_eq!(CompanionRequest::Dismiss.line(), "!!dismiss");
+        assert_eq!(
+            CompanionRequest::Dismiss { char_id: 5 }.line(),
+            "!!dismiss 5"
+        );
+        assert_eq!(
+            CompanionRequest::Stance {
+                char_id: 5,
+                stance: 1
+            }
+            .line(),
+            "!!stance 5 1"
+        );
         assert_eq!(CompanionRequest::Rules { char_id: 2 }.line(), "!!gambits 2");
         let rule = CompanionRule {
             slot: 3,
@@ -286,10 +306,11 @@ mod tests {
             action_kind: 2,
             action: 1,
             wait: 10,
+            select: 1,
         };
         assert_eq!(
             CompanionRequest::SetRule { char_id: 2, rule }.line(),
-            "!!gambit 2 3 1 1 1 50 2 1 10"
+            "!!gambit 2 3 1 1 1 50 2 1 10 1"
         );
         assert_eq!(
             CompanionRequest::RemoveRule {
@@ -311,12 +332,15 @@ mod tests {
         body[at..at + 4].copy_from_slice(&[3, 1, 1, 1]);
         body[at + 4..at + 6].copy_from_slice(&50u16.to_le_bytes());
         body[at + 6] = 2;
+        body[at + 7] = 1;
+        body[RULES_STANCE_OFFSET] = 2;
         body[at + 8..at + 10].copy_from_slice(&1u16.to_le_bytes());
         body[at + 10..at + 12].copy_from_slice(&10u16.to_le_bytes());
         assert_eq!(
             decode(&body),
             Some(CompanionUpdate::Rules {
                 char_id: 2,
+                stance: 2,
                 rules: vec![CompanionRule {
                     slot: 3,
                     enabled: true,
@@ -326,6 +350,7 @@ mod tests {
                     action_kind: 2,
                     action: 1,
                     wait: 10,
+                    select: 1,
                 }],
             })
         );
@@ -336,6 +361,7 @@ mod tests {
         body[ACTIONS_ID_OFFSET..ACTIONS_ID_OFFSET + 4].copy_from_slice(&2u32.to_le_bytes());
         body[ACTIONS_PART_OFFSET] = 1;
         body[ACTIONS_FIRST_ENTRY] = 3;
+        body[ACTIONS_FIRST_ENTRY + 1] = 1;
         body[ACTIONS_FIRST_ENTRY + 2..ACTIONS_FIRST_ENTRY + 4]
             .copy_from_slice(&35u16.to_le_bytes());
         assert_eq!(
@@ -343,7 +369,11 @@ mod tests {
             Some(CompanionUpdate::Actions {
                 char_id: 2,
                 part: 1,
-                actions: vec![CompanionAction { kind: 3, id: 35 }],
+                actions: vec![CompanionAction {
+                    kind: 3,
+                    id: 35,
+                    select: 1
+                }],
             })
         );
     }

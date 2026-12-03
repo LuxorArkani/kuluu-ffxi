@@ -807,6 +807,10 @@ pub struct CompanionRule {
     pub action: u16,
     /// The seconds before the character does the rule again.
     pub wait: u16,
+    /// 0 is the action itself. 1 is the best spell that the character can cast of the family of
+    /// the action.
+    #[serde(default)]
+    pub select: u8,
 }
 
 /// Enhanced (Arkanum companions): one action that a rule of a character can have.
@@ -814,12 +818,19 @@ pub struct CompanionRule {
 pub struct CompanionAction {
     pub kind: u8,
     pub id: u16,
+    /// 0 is the action itself. 1 is the best spell of the family of the action.
+    #[serde(default)]
+    pub select: u8,
 }
 
 /// Enhanced (Arkanum companions): the rules of one character of the account.
 #[derive(Debug, Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CompanionRules {
     pub char_id: u32,
+    /// What the character does in a fight when no client controls it: 0 it attacks the enemy of
+    /// its partner, 1 it stays back and does only its rules, 2 it does nothing.
+    #[serde(default)]
+    pub stance: u8,
     pub rules: Vec<CompanionRule>,
     /// The actions that the character can do. The server knows them only of a character that is
     /// in the world.

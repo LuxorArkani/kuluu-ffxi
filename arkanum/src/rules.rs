@@ -6,7 +6,8 @@
 //! player picked, and sends each change to the server module at once. A left
 //! click on a part of a rule gives its next value, and a right click gives its
 //! value before. A click on the action shows the actions that the character
-//! can do.
+//! can do. The pane also has the stance of the character: what it does in a
+//! fight when no client controls it.
 
 use bevy::prelude::*;
 use kuluu::view_native::input::CommandTx;
@@ -35,12 +36,19 @@ const BUTTON_PICKED: Color = Color::srgba(0.98, 0.86, 0.52, 0.22);
 const RULE_SLOTS: usize = 8;
 /// The window has a button for this many actions at most.
 const PICK_CELLS: usize = 160;
+const STANCE_HEADING: &str = "Without your control, in a fight it";
 const HEADING: &str =
     "The character does the first rule that is true, when you do not control it. \
      A left click gives the next value, and a right click the value before.";
 const NO_PICK: &str = "Click a character to see its rules.";
 const NO_ACTIONS: &str = "Bring the character along to add a rule or to change an action.";
 const PICK_HEADING: &str = "Click the action for the rule.";
+/// The label of each stance, by the number of the server.
+const STANCES: [&str; 3] = [
+    "attacks with you",
+    "stays back and does its rules",
+    "does nothing",
+];
 
 /// The numbers of the rules of the trusts of the server.
 mod number {
@@ -48,6 +56,7 @@ mod number {
     pub const PARTY: u8 = 1;
     pub const ENEMY: u8 = 2;
     pub const PARTNER: u8 = 3;
+    pub const FALLEN: u8 = 10;
 
     pub const ALWAYS: u8 = 0;
     pub const HP_BELOW: u8 = 1;
@@ -58,14 +67,25 @@ mod number {
     pub const TP_AT_LEAST: u8 = 6;
     pub const HAS_STATUS: u8 = 9;
     pub const NO_STATUS: u8 = 10;
+    pub const READIES_SKILL: u8 = 17;
+    pub const CASTS: u8 = 20;
 
     pub const SPELL: u8 = 2;
     pub const ABILITY: u8 = 3;
     pub const WEAPON_SKILL: u8 = 4;
+
+    /// The action is the best spell that the character can cast of the family of the spell.
+    pub const SELECT_BEST: u8 = 1;
 }
 
-const TARGETS: [u8; 4] = [number::SELF, number::PARTNER, number::PARTY, number::ENEMY];
-const CONDITIONS: [u8; 9] = [
+const TARGETS: [u8; 5] = [
+    number::SELF,
+    number::PARTNER,
+    number::PARTY,
+    number::ENEMY,
+    number::FALLEN,
+];
+const CONDITIONS: [u8; 11] = [
     number::ALWAYS,
     number::HP_BELOW,
     number::HP_AT_LEAST,
@@ -75,6 +95,8 @@ const CONDITIONS: [u8; 9] = [
     number::TP_AT_LEAST,
     number::HAS_STATUS,
     number::NO_STATUS,
+    number::CASTS,
+    number::READIES_SKILL,
 ];
 const PERCENTAGES: [u16; 11] = [10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90];
 const TP_AMOUNTS: [u16; 5] = [1000, 1500, 2000, 2500, 3000];
@@ -106,6 +128,8 @@ pub enum RulePart {
     Value,
     Action,
     Wait,
+    /// Do this rule before the rule above it.
+    Up,
     Remove,
 }
 
@@ -115,6 +139,8 @@ pub enum RuleButton {
     Add,
     /// One action that the player can pick, by its place in the list.
     Pick(usize),
+    /// One stance, by the number of the server.
+    Stance(u8),
 }
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,6 +173,14 @@ fn spawn_word(parent: &mut ChildSpawnerCommands, word: &str) {
     ));
 }
 
+fn parts_node() -> Node {
+    Node {
+        align_items: AlignItems::Center,
+        column_gap: Val::Px(PART_GAP_PX),
+        ..default()
+    }
+}
+
 /// The pane of the rules, as a child of the row of the companions window.
 pub fn spawn_rules(row: &mut ChildSpawnerCommands) {
     row.spawn((
@@ -161,6 +195,13 @@ pub fn spawn_rules(row: &mut ChildSpawnerCommands) {
         Pickable::IGNORE,
     ))
     .with_children(|pane| {
+        pane.spawn((parts_node(), Pickable::IGNORE))
+            .with_children(|stances| {
+                spawn_word(stances, STANCE_HEADING);
+                for (stance, label) in STANCES.iter().enumerate() {
+                    spawn_button(stances, RuleButton::Stance(stance as u8), label);
+                }
+            });
         pane.spawn((
             Text::new(HEADING),
             text_font(HEADING_FONT_PX),
@@ -181,15 +222,12 @@ pub fn spawn_rules(row: &mut ChildSpawnerCommands) {
                     RuleRow(slot),
                     Node {
                         display: Display::None,
-                        align_items: AlignItems::Center,
-                        column_gap: Val::Px(PART_GAP_PX),
-                        ..default()
+                        ..parts_node()
                     },
                     Pickable::IGNORE,
                 ))
                 .with_children(|parts| {
                     let part = |part| RuleButton::Part(slot, part);
-                    spawn_word(parts, &format!("{}", slot + 1));
                     spawn_button(parts, part(RulePart::Enabled), "");
                     spawn_word(parts, "For");
                     spawn_button(parts, part(RulePart::Target), "");
@@ -200,6 +238,7 @@ pub fn spawn_rules(row: &mut ChildSpawnerCommands) {
                     spawn_button(parts, part(RulePart::Action), "");
                     spawn_word(parts, "then wait");
                     spawn_button(parts, part(RulePart::Wait), "");
+                    spawn_button(parts, part(RulePart::Up), "Up");
                     spawn_button(parts, part(RulePart::Remove), "Remove");
                 });
             }
@@ -243,6 +282,7 @@ fn target_label(target: u8) -> &'static str {
         number::PARTY => "a party member",
         number::ENEMY => "the enemy",
         number::PARTNER => "you",
+        number::FALLEN => "a fallen party member",
         _ => "?",
     }
 }
@@ -258,6 +298,8 @@ fn condition_label(condition: u8) -> &'static str {
         number::TP_AT_LEAST => "TP is at least",
         number::HAS_STATUS => "it has",
         number::NO_STATUS => "it does not have",
+        number::CASTS => "it casts a spell",
+        number::READIES_SKILL => "it readies a skill",
         _ => "?",
     }
 }
@@ -290,14 +332,19 @@ fn value_label(condition: u8, value: u16) -> String {
     }
 }
 
-fn action_label(kind: u8, id: u16) -> String {
+fn action_label(kind: u8, id: u16, select: u8) -> String {
     let (name, word) = match kind {
         number::SPELL => (ffxi_vocab::spell_names::lookup(id), "spell"),
         number::ABILITY => (ffxi_vocab::ability_names::lookup(id), "ability"),
         number::WEAPON_SKILL => (ffxi_vocab::weapon_skill_names::lookup(id), "weapon skill"),
         _ => (None, "action"),
     };
-    name.map_or_else(|| format!("{word} {id}"), str::to_string)
+    let name = name.map_or_else(|| format!("{word} {id}"), str::to_string);
+    if select == number::SELECT_BEST {
+        format!("Best {name}")
+    } else {
+        name
+    }
 }
 
 fn wait_label(wait: u16) -> String {
@@ -339,7 +386,7 @@ fn changed(rule: CompanionRule, part: RulePart, back: bool) -> CompanionRule {
             next.value = step(&value_options(rule.condition), rule.value, back).unwrap_or(0);
         }
         RulePart::Wait => next.wait = step(&WAITS, rule.wait, back).unwrap_or(0),
-        RulePart::Action | RulePart::Remove => {}
+        RulePart::Action | RulePart::Up | RulePart::Remove => {}
     }
     next
 }
@@ -347,6 +394,29 @@ fn changed(rule: CompanionRule, part: RulePart, back: bool) -> CompanionRule {
 /// The first slot that has no rule.
 fn free_slot(rules: &[CompanionRule]) -> Option<u8> {
     (0..RULE_SLOTS as u8).find(|slot| rules.iter().all(|rule| rule.slot != *slot))
+}
+
+/// The rule that the server does before the rule in this slot.
+fn rule_above(rules: &[CompanionRule], slot: u8) -> Option<CompanionRule> {
+    rules
+        .iter()
+        .filter(|rule| rule.slot < slot)
+        .max_by_key(|rule| rule.slot)
+        .copied()
+}
+
+/// The two rules after the rule in the slot went above the rule before it: each rule takes the
+/// slot of the other.
+fn moved_up(rules: &[CompanionRule], slot: u8) -> Option<[CompanionRule; 2]> {
+    let rule = rules.iter().find(|rule| rule.slot == slot).copied()?;
+    let above = rule_above(rules, slot)?;
+    Some([
+        CompanionRule {
+            slot: above.slot,
+            ..rule
+        },
+        CompanionRule { slot, ..above },
+    ])
 }
 
 /// A new rule in the slot: the action on the character itself, each time that it can. The rule
@@ -361,6 +431,7 @@ fn new_rule(slot: u8, action: CompanionAction) -> CompanionRule {
         action_kind: action.kind,
         action: action.id,
         wait: 0,
+        select: action.select,
     }
 }
 
@@ -422,6 +493,11 @@ pub fn rules_input_system(
     };
     let rule_in = |slot: u8| entry.rules.iter().find(|rule| rule.slot == slot).copied();
     match *button {
+        RuleButton::Stance(stance) => {
+            if stance != entry.stance {
+                ask(CompanionRequest::Stance { char_id, stance });
+            }
+        }
         RuleButton::Add => {
             if let (Some(slot), Some(action)) = (free_slot(&entry.rules), entry.actions.first()) {
                 let rule = new_rule(slot, *action);
@@ -432,6 +508,14 @@ pub fn rules_input_system(
         RuleButton::Part(slot, RulePart::Remove) => {
             ask(CompanionRequest::RemoveRule { char_id, slot });
             ui.picking = None;
+        }
+        RuleButton::Part(slot, RulePart::Up) => {
+            if let Some(pair) = moved_up(&entry.rules, slot) {
+                for rule in pair {
+                    ask(CompanionRequest::SetRule { char_id, rule });
+                }
+                ui.picking = None;
+            }
         }
         RuleButton::Part(slot, RulePart::Action) => {
             ui.picking = match ui.picking {
@@ -455,6 +539,7 @@ pub fn rules_input_system(
             if let (Some(mut rule), Some(action)) = (rule, entry.actions.get(place)) {
                 rule.action_kind = action.kind;
                 rule.action = action.id;
+                rule.select = action.select;
                 ask(CompanionRequest::SetRule { char_id, rule });
                 ui.picking = None;
             }
@@ -474,7 +559,7 @@ fn set_display(node: &mut Node, visible: bool) {
 }
 
 /// The text of one part of a rule, or `None` for a part that does not show.
-fn part_label(rule: &CompanionRule, part: RulePart) -> Option<String> {
+fn part_label(rules: &[CompanionRule], rule: &CompanionRule, part: RulePart) -> Option<String> {
     Some(match part {
         RulePart::Enabled => if rule.enabled { "On" } else { "Off" }.to_string(),
         RulePart::Target => target_label(rule.target).to_string(),
@@ -486,8 +571,12 @@ fn part_label(rule: &CompanionRule, part: RulePart) -> Option<String> {
             }
             label
         }
-        RulePart::Action => action_label(rule.action_kind, rule.action),
+        RulePart::Action => action_label(rule.action_kind, rule.action, rule.select),
         RulePart::Wait => wait_label(rule.wait),
+        RulePart::Up => {
+            rule_above(rules, rule.slot)?;
+            "Up".to_string()
+        }
         RulePart::Remove => "Remove".to_string(),
     })
 }
@@ -539,6 +628,14 @@ pub fn update_rules(
             BUTTON_IDLE
         };
         let label = match button {
+            RuleButton::Stance(stance) => {
+                if has_pick && *stance == entry.stance {
+                    wanted = BUTTON_PICKED;
+                }
+                STANCES
+                    .get(usize::from(*stance))
+                    .map(|label| label.to_string())
+            }
             RuleButton::Add => {
                 (has_pick && free_slot(&entry.rules).is_some() && !entry.actions.is_empty())
                     .then(|| "Add a rule".to_string())
@@ -547,17 +644,19 @@ pub fn update_rules(
                 if *part == RulePart::Action && picking == Some(*slot) {
                     wanted = BUTTON_PICKED;
                 }
-                rule_in(*slot).and_then(|rule| part_label(rule, *part))
+                rule_in(*slot).and_then(|rule| part_label(&entry.rules, rule, *part))
             }
             RuleButton::Pick(place) => {
                 let action = entry.actions.get(*place).filter(|_| picking.is_some());
                 let current = picking.and_then(rule_in);
                 if let (Some(action), Some(rule)) = (action, current) {
-                    if (action.kind, action.id) == (rule.action_kind, rule.action) {
+                    if (action.kind, action.id, action.select)
+                        == (rule.action_kind, rule.action, rule.select)
+                    {
                         wanted = BUTTON_PICKED;
                     }
                 }
-                action.map(|action| action_label(action.kind, action.id))
+                action.map(|action| action_label(action.kind, action.id, action.select))
             }
         };
         set_display(&mut node, label.is_some());
@@ -597,6 +696,7 @@ mod tests {
             action_kind: number::SPELL,
             action: 1,
             wait: 0,
+            select: 0,
         }
     }
 
@@ -624,6 +724,12 @@ mod tests {
         };
         let tp = changed(tp, RulePart::Condition, false);
         assert_eq!((tp.condition, tp.value), (number::TP_BELOW, 1000));
+        let casts = CompanionRule {
+            condition: number::NO_STATUS,
+            ..rule
+        };
+        let casts = changed(casts, RulePart::Condition, false);
+        assert_eq!((casts.condition, casts.value), (number::CASTS, 0));
         assert_eq!(changed(rule, RulePart::Value, false).value, 60);
         assert!(!changed(rule, RulePart::Enabled, false).enabled);
         assert_eq!(changed(rule, RulePart::Target, false).target, number::ENEMY);
@@ -632,26 +738,28 @@ mod tests {
     #[test]
     fn each_part_of_a_rule_has_a_text() {
         let rule = rule();
-        assert_eq!(part_label(&rule, RulePart::Enabled).as_deref(), Some("On"));
-        assert_eq!(
-            part_label(&rule, RulePart::Target).as_deref(),
-            Some("a party member")
-        );
-        assert_eq!(part_label(&rule, RulePart::Value).as_deref(), Some("50%"));
-        assert_eq!(
-            part_label(&rule, RulePart::Wait).as_deref(),
-            Some("no time")
-        );
+        let rules = [rule];
+        let label = |part| part_label(&rules, &rule, part);
+        assert_eq!(label(RulePart::Enabled).as_deref(), Some("On"));
+        assert_eq!(label(RulePart::Target).as_deref(), Some("a party member"));
+        assert_eq!(label(RulePart::Value).as_deref(), Some("50%"));
+        assert_eq!(label(RulePart::Wait).as_deref(), Some("no time"));
+        // The first rule has no rule above it.
+        assert_eq!(label(RulePart::Up), None);
         let always = CompanionRule {
             condition: number::ALWAYS,
             ..rule
         };
-        assert_eq!(part_label(&always, RulePart::Value), None);
+        assert_eq!(part_label(&rules, &always, RulePart::Value), None);
         assert_eq!(
-            part_label(&rule, RulePart::Action),
-            Some(action_label(number::SPELL, 1))
+            label(RulePart::Action),
+            Some(action_label(number::SPELL, 1, 0))
         );
-        assert_eq!(action_label(9, 4), "action 4");
+        assert_eq!(action_label(9, 4, 0), "action 4");
+        assert_eq!(
+            action_label(number::SPELL, 1, number::SELECT_BEST),
+            format!("Best {}", action_label(number::SPELL, 1, 0))
+        );
     }
 
     #[test]
@@ -669,9 +777,27 @@ mod tests {
             CompanionAction {
                 kind: number::ABILITY,
                 id: 35,
+                select: 0,
             },
         );
         assert_eq!((made.slot, made.action_kind, made.action), (3, 3, 35));
         assert!(!made.enabled);
+    }
+
+    #[test]
+    fn a_rule_that_moves_up_takes_the_slot_of_the_rule_above() {
+        let first = rule();
+        let third = CompanionRule {
+            slot: 2,
+            action: 9,
+            ..rule()
+        };
+        let rules = [first, third];
+        assert_eq!(moved_up(&rules, 0), None);
+        let Some([up, down]) = moved_up(&rules, 2) else {
+            panic!("the third rule has a rule above it");
+        };
+        assert_eq!((up.slot, up.action), (0, 9));
+        assert_eq!((down.slot, down.action), (2, 1));
     }
 }

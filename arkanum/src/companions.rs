@@ -671,13 +671,26 @@ fn area_name(zone: u16) -> String {
     kuluu_nav::zone_name(zone).map_or_else(|| UNKNOWN_AREA.to_string(), crate::map::readable_name)
 }
 
-fn jobs_label(main: u8, main_level: u8, sub: u8, sub_level: u8) -> String {
+fn jobs_label(main: u8, main_level: u8, sub_job: u8, sub_level: u8) -> String {
     let abbrev = |job: u8| ffxi_vocab::job_names::abbrev(u16::from(job));
-    match (abbrev(main), abbrev(sub)) {
-        (Some(main), Some(sub)) if sub_level > 0 => format!("{main}{main_level}/{sub}{sub_level}"),
+    match (abbrev(main), abbrev(sub_job)) {
+        (Some(main), Some(sub)) if sub_job != NO_JOB && sub_level > 0 => {
+            format!("{main}{main_level}/{sub}{sub_level}")
+        }
         (Some(main), _) => format!("{main}{main_level}"),
         (None, _) => String::new(),
     }
+}
+
+/// The job number of a character that has no sub job.
+const NO_JOB: u8 = 0;
+/// The item number of gil, which the server gives for the slot of a character that never had
+/// equipment.
+const GIL_ITEM: u16 = 65535;
+
+/// True when an equipment slot holds an item.
+fn is_item(item: u16) -> bool {
+    item != 0 && item != GIL_ITEM
 }
 
 /// The line of one character in the list.
@@ -763,7 +776,9 @@ fn command(button: CompanionsButton, entry: &CompanionEntry) -> Option<AgentComm
         (CompanionsButton::Summon, Standing::Away) => CompanionRequest::Summon {
             char_id: entry.char_id,
         },
-        (CompanionsButton::Dismiss, Standing::WithYou) => CompanionRequest::Dismiss,
+        (CompanionsButton::Dismiss, Standing::WithYou) => CompanionRequest::Dismiss {
+            char_id: entry.char_id,
+        },
         (CompanionsButton::Control, Standing::WithYou) => {
             return Some(AgentCommand::SwapControl {
                 char_id: entry.char_id,
@@ -899,7 +914,7 @@ fn item_under(
 ) -> Option<(u16, u16)> {
     let worn = gear_under
         .and_then(|slot| sheet.equipment.get(usize::from(slot)))
-        .filter(|item| **item != 0)
+        .filter(|item| is_item(**item))
         .map(|item| (*item, 1));
     let held = cell_under
         .and_then(|place| bag?.items.get(place))
@@ -1112,7 +1127,7 @@ pub fn update_companions_cells(
     for (icon, mut image) in &mut images.p0() {
         let handle = sheet
             .and_then(|sheet| sheet.equipment.get(usize::from(icon.0)))
-            .filter(|item| **item != 0)
+            .filter(|item| is_item(**item))
             .and_then(|item| loader.image(SlotIcon::Item(*item)));
         set_icon(&mut image, handle);
     }
@@ -1126,7 +1141,7 @@ pub fn update_companions_cells(
     for (entity, gear, mut fill) in &mut fills.p0() {
         let worn = sheet
             .and_then(|sheet| sheet.equipment.get(usize::from(gear.0)))
-            .is_some_and(|item| *item != 0);
+            .is_some_and(|item| is_item(*item));
         let wanted = if worn && under.0.contains(&entity) {
             CELL_HOVER
         } else {
@@ -1213,7 +1228,7 @@ mod tests {
         assert_eq!(
             command(CompanionsButton::Dismiss, &with_you),
             Some(AgentCommand::Companion {
-                request: CompanionRequest::Dismiss
+                request: CompanionRequest::Dismiss { char_id: 2 }
             })
         );
         assert_eq!(
