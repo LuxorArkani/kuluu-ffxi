@@ -2721,6 +2721,10 @@ impl SessionState {
                         self.companions.gives = self.companions.gives.wrapping_add(1);
                         self.companions.give_cause = *cause;
                     }
+                    CompanionUpdate::Ordered { cause, .. } => {
+                        self.companions.orders = self.companions.orders.wrapping_add(1);
+                        self.companions.order_cause = *cause;
+                    }
                 }
                 true
             }

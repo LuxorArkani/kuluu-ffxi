@@ -9,6 +9,7 @@ use kuluu_render::camera::AnchorShift;
 use kuluu_render::components::{IsSelf, WorldEntity};
 use kuluu_render::SceneState;
 use kuluu_session::state::AgentCommand;
+use kuluu_snapshot::SceneSnapshot;
 
 use crate::frames::shown_members;
 use crate::party::name_of;
@@ -43,6 +44,29 @@ impl ControlAsk {
     pub fn pending(&self) -> bool {
         self.wanted.is_some()
     }
+
+    /// Ask the server for the control of a member of the party.
+    pub fn take_control(
+        &mut self,
+        snap: &SceneSnapshot,
+        member: u32,
+        now: f64,
+        cmd_tx: &CommandTx,
+    ) {
+        if self.pending() || Some(member) == snap.self_char_id {
+            return;
+        }
+        let Some(name) = name_of(snap, member) else {
+            return;
+        };
+        let command = AgentCommand::SwapControl {
+            char_id: member,
+            name,
+        };
+        if cmd_tx.0.try_send(command).is_ok() {
+            self.wanted = Some((member, now));
+        }
+    }
 }
 
 /// The row of the party frame for each key that the player pressed.
@@ -75,21 +99,8 @@ pub fn control_keys_system(
         return;
     };
     let shown = shown_members(snap);
-    let Some(member) = shown.get(row) else {
-        return;
-    };
-    if Some(member.id) == snap.self_char_id {
-        return;
-    }
-    let Some(name) = name_of(snap, member.id) else {
-        return;
-    };
-    let command = AgentCommand::SwapControl {
-        char_id: member.id,
-        name,
-    };
-    if cmd_tx.0.try_send(command).is_ok() {
-        ask.wanted = Some((member.id, now));
+    if let Some(member) = shown.get(row) {
+        ask.take_control(snap, member.id, now, &cmd_tx);
     }
 }
 

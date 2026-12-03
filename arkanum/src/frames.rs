@@ -17,6 +17,7 @@ use kuluu_render::{MousePointer, SceneState, Target};
 use kuluu_session::state::AgentCommand;
 use kuluu_snapshot::{PartyMember, SceneSnapshot};
 
+use crate::orders::{spawn_orders, OrderButton};
 use crate::ui::{palette, Movable, UiBlock, UnderPointer};
 
 /// The character and five other members.
@@ -86,6 +87,12 @@ pub struct FrameBarText(usize, Bar);
 /// The member that each row shows on this frame.
 #[derive(Resource, Debug, Default, Clone, PartialEq, Eq)]
 pub struct FrameMembers(Vec<u32>);
+
+impl FrameMembers {
+    pub(crate) fn member(&self, row: usize) -> Option<u32> {
+        self.0.get(row).copied()
+    }
+}
 
 fn spawn_bar(row: &mut ChildSpawnerCommands, index: usize, bar: Bar) {
     let (height, colour) = match bar {
@@ -199,6 +206,7 @@ pub fn spawn_frames(mut commands: Commands) {
                         for bar in [Bar::Health, Bar::Mana, Bar::Tp] {
                             spawn_bar(row, index, bar);
                         }
+                        spawn_orders(row, index);
                         row.spawn((
                             Node {
                                 flex_wrap: FlexWrap::Wrap,
@@ -535,12 +543,16 @@ pub fn frame_click_system(
     members: Res<FrameMembers>,
     rows: Query<&FrameRow>,
     icons: Query<(), With<FrameIcon>>,
+    orders: Query<(), With<OrderButton>>,
     mut target: ResMut<Target>,
     mut player_menu: ResMut<crate::party::PlayerMenu>,
 ) {
+    // A click on an order button is for the button, so the target does not change.
+    let on_order = under.0.iter().any(|entity| orders.contains(*entity));
     let clicked = buttons.just_released(MouseButton::Left)
         && !pointer.left_dragged
-        && !pointer.left_drag_ended;
+        && !pointer.left_drag_ended
+        && !on_order;
     // A right click on a status icon is for the icon, not for the menu of the member.
     let on_icon = under.0.iter().any(|entity| icons.contains(*entity));
     let menu_asked = buttons.just_released(MouseButton::Right)

@@ -749,6 +749,9 @@ pub struct CompanionEntry {
     pub is_you: bool,
     /// The character that is in the world as the companion of the player.
     pub with_you: bool,
+    /// The player told the companion to stay in its place.
+    #[serde(default)]
+    pub stays: bool,
 }
 
 /// Enhanced (Arkanum companions): one item in a bag of a character of the account.
@@ -853,6 +856,13 @@ pub struct CompanionBook {
     /// 2 the item is not there or is in use, 3 the other character has no room for it.
     #[serde(default)]
     pub give_cause: u8,
+    /// The number of answers of the server to an order for a companion.
+    #[serde(default)]
+    pub orders: u32,
+    /// The cause of the last answer: 0 the companion does it, 1 it is not with the player, 2 it
+    /// can not do it now, 3 it can not attack that enemy, 4 it has all of its HP and MP.
+    #[serde(default)]
+    pub order_cause: u8,
 }
 
 /// One occupied treasure-pool slot, as the pool panel renders it.
@@ -3035,7 +3045,7 @@ mod tests {
         assert_eq!(got, want, "SceneSnapshot fields changed: additive-only, update this pin deliberately and rebuild relay consumers together");
     }
 
-    const SNAPSHOT_DEFAULT_POSTCARD_HEX: &str = "000000000000000000000000000000001919000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
+    const SNAPSHOT_DEFAULT_POSTCARD_HEX: &str = "0000000000000000000000000000000019190000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
 
     /// Postcard is positional, not self-describing: field ORDER and TYPES are
     /// the wire format. Any reorder/retype (and any append) changes these

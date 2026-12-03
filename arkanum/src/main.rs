@@ -18,6 +18,7 @@ mod loot;
 mod map;
 mod menu;
 mod movement;
+mod orders;
 mod party;
 mod portrait;
 mod rules;
@@ -246,6 +247,8 @@ fn main() -> Result<()> {
             frames::update_frames,
             frames::update_frame_icons,
             frames::frame_click_system,
+            orders::update_orders,
+            orders::orders_click_system,
         )
             .chain()
             .run_if(in_world)

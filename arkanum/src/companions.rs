@@ -1314,6 +1314,7 @@ mod tests {
             sub_level: 10,
             is_you,
             with_you,
+            stays: false,
         }
     }
 

@@ -25,6 +25,10 @@ const KIND_RULES: u8 = 4;
 const KIND_ACTIONS: u8 = 5;
 const KIND_CONTROL: u8 = 6;
 const KIND_GIVEN: u8 = 7;
+const KIND_ORDERED: u8 = 8;
+
+const ORDERED_CAUSE_OFFSET: usize = 2;
+const ORDERED_ID_OFFSET: usize = 4;
 
 const GIVEN_CAUSE_OFFSET: usize = 2;
 const GIVEN_FROM_OFFSET: usize = 4;
@@ -43,6 +47,7 @@ const ROSTER_NAME_OFFSET: usize = 12;
 const ROSTER_NAME_SIZE: usize = 16;
 const ROSTER_FLAG_YOU: u8 = 0x01;
 const ROSTER_FLAG_WITH_YOU: u8 = 0x02;
+const ROSTER_FLAG_STAYS: u8 = 0x04;
 
 const SHEET_ID_OFFSET: usize = 4;
 const SHEET_HP_OFFSET: usize = 8;
@@ -75,6 +80,18 @@ const ACTIONS_PART_OFFSET: usize = 8;
 const ACTIONS_FIRST_ENTRY: usize = 12;
 const ACTIONS_ENTRY_SIZE: usize = 4;
 
+/// What the player tells one companion to do now. The number is the number of the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompanionOrder {
+    Stand = 0,
+    Rest = 1,
+    Follow = 2,
+    Stay = 3,
+    Attack = 4,
+    Stop = 5,
+}
+
 /// What the player asks of the server module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "request", rename_all = "snake_case")]
@@ -103,6 +120,12 @@ pub enum CompanionRequest {
         slot: u8,
         quantity: u32,
         to: u32,
+    },
+    /// Tell one companion what to do now. Only an order to attack uses the enemy.
+    Order {
+        char_id: u32,
+        order: CompanionOrder,
+        enemy: u32,
     },
 }
 
@@ -138,6 +161,11 @@ impl CompanionRequest {
                 quantity,
                 to,
             } => format!("!!give {from} {container} {slot} {quantity} {to}"),
+            CompanionRequest::Order {
+                char_id,
+                order,
+                enemy,
+            } => format!("!!order {char_id} {} {enemy}", *order as u8),
         }
     }
 }
@@ -173,6 +201,11 @@ pub enum CompanionUpdate {
         cause: u8,
         from: u32,
         to: u32,
+    },
+    /// The answer to an order. Cause 0 is an order that the companion does.
+    Ordered {
+        cause: u8,
+        char_id: u32,
     },
 }
 
@@ -250,6 +283,7 @@ pub fn decode(body: &[u8]) -> Option<CompanionUpdate> {
                     sub_level: entry[9],
                     is_you: flags & ROSTER_FLAG_YOU != 0,
                     with_you: flags & ROSTER_FLAG_WITH_YOU != 0,
+                    stays: flags & ROSTER_FLAG_STAYS != 0,
                 });
             }
             Some(CompanionUpdate::Roster { roster })
@@ -333,6 +367,10 @@ pub fn decode(body: &[u8]) -> Option<CompanionUpdate> {
             cause: *body.get(GIVEN_CAUSE_OFFSET)?,
             from: u32_at(body, GIVEN_FROM_OFFSET)?,
             to: u32_at(body, GIVEN_TO_OFFSET)?,
+        }),
+        KIND_ORDERED => Some(CompanionUpdate::Ordered {
+            cause: *body.get(ORDERED_CAUSE_OFFSET)?,
+            char_id: u32_at(body, ORDERED_ID_OFFSET)?,
         }),
         KIND_ACTIONS => {
             let mut actions = Vec::with_capacity(count);
@@ -604,6 +642,27 @@ mod tests {
                 cause: 3,
                 from: 2,
                 to: 5
+            })
+        );
+    }
+
+    #[test]
+    fn the_order_line_and_its_answer() {
+        let order = CompanionRequest::Order {
+            char_id: 5,
+            order: CompanionOrder::Attack,
+            enemy: 17_187_000,
+        };
+        assert_eq!(order.line(), "!!order 5 4 17187000");
+        let mut body = vec![0u8; 8];
+        body[KIND_OFFSET] = KIND_ORDERED;
+        body[ORDERED_CAUSE_OFFSET] = 2;
+        body[ORDERED_ID_OFFSET] = 5;
+        assert_eq!(
+            decode(&body),
+            Some(CompanionUpdate::Ordered {
+                cause: 2,
+                char_id: 5
             })
         );
     }
