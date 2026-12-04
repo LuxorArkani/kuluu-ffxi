@@ -1314,18 +1314,30 @@ fn handle_sub_packet(
                         }
                     })
                     .or_insert(kind);
+                let raw_pos = Vec3 {
+                    x: head.x,
+                    y: head.y,
+                    z: head.z,
+                };
+                let mut pos = raw_pos;
+                let mut heading = head.dir;
                 if op == s2c::CHAR_PC && head.unique_no == self_char_id {
                     *self_act_index = Some(head.act_index);
 
-                    let raw_pos = Vec3 {
-                        x: head.x,
-                        y: head.y,
-                        z: head.z,
-                    };
-                    let seed_pos = spawn_seed_pos(raw_pos, zoneline_spawn_fallback, mog.in_myroom);
+                    // LSB makes the first CHAR_PC before the script of the zone gives the position, and
+                    // the packet then has the origin. The position of the login packet is correct.
+                    let known_pos = self_pos_seeded.then_some(self_pos.pos);
+                    pos = spawn_seed_pos(
+                        raw_pos,
+                        known_pos.or(zoneline_spawn_fallback),
+                        mog.in_myroom,
+                    );
+                    if known_pos.is_some() && pos != raw_pos {
+                        heading = self_pos.heading;
+                    }
                     *self_pos = Position {
-                        pos: seed_pos,
-                        heading: head.dir,
+                        pos,
+                        heading,
                         ..*self_pos
                     };
 
@@ -1335,9 +1347,9 @@ fn handle_sub_packet(
                         unique_no = head.unique_no,
                         self_char_id,
                         send_flag = format!("0x{:02x}", head.send_flag),
-                        fallback_applied = seed_pos != raw_pos,
-                        pos = format!("({:.1},{:.1},{:.1})", seed_pos.x, seed_pos.y, seed_pos.z),
-                        heading = head.dir,
+                        fallback_applied = pos != raw_pos,
+                        pos = format!("({:.1},{:.1},{:.1})", pos.x, pos.y, pos.z),
+                        heading,
                         "self_pos seeded from CHAR_PC for self"
                     );
                 }
@@ -1485,12 +1497,8 @@ fn handle_sub_packet(
                         act_index: head.act_index,
                         kind,
                         name,
-                        pos: Vec3 {
-                            x: head.x,
-                            y: head.y,
-                            z: head.z,
-                        },
-                        heading: head.dir,
+                        pos,
+                        heading,
                         hp_pct,
                         bt_target_id,
                         face_target: head.facetarget(),
@@ -5856,7 +5864,8 @@ fn build_system_message_line(m: decode::SystemMessage) -> ChatLine {
 
 fn substitute_system_placeholders(raw: &str, para: u32, para2: u32) -> String {
     let p = para.to_string();
-    let mut s = raw.to_string();
+    // Only the player gets this message, and it has no name.
+    let mut s = raw.replace("<Name> obtains", "You obtain");
     for tag in [
         "<seconds>",
         "<number>",

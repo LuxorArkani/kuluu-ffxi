@@ -2,7 +2,8 @@
 //! dialog frames — the bridge the session holds across player interactions.
 
 use ffxi_dat::dmsg::{
-    DialogPrompt, StringDat, AUTO_MARKER_PREFIX, CHOICE_MARKER_PREFIX, SET_COLOR_MARKER_PREFIX,
+    DialogPrompt, StringDat, AUTO_MARKER_PREFIX, CHOICE_MARKER_PREFIX, PLURAL_MARKER_PREFIX,
+    SET_COLOR_MARKER_PREFIX,
 };
 use ffxi_dat::event_dat::EventBlock;
 
@@ -77,6 +78,9 @@ enum Pending {
 pub struct DialogRunner {
     vm: EventVm,
     pending: Pending,
+    /// The number of each option that the choice frame shows. The script can hide an option, and
+    /// the options after it keep their numbers.
+    shown: Vec<u32>,
 }
 
 impl DialogRunner {
@@ -92,6 +96,7 @@ impl DialogRunner {
         Some(Self {
             vm: EventVm::start(block, event_id, speaker_index, params)?,
             pending: Pending::Start,
+            shown: Vec::new(),
         })
     }
 
@@ -137,12 +142,14 @@ impl DialogRunner {
     }
 
     /// Apply the player's response to the previous frame and run to the next one.
-    /// `choice` is the selected option index for a menu frame (`None` cancels);
+    /// `choice` is the index of the option in the menu frame (`None` cancels);
     /// it is ignored for a message frame and on the first call.
     pub fn advance(&mut self, choice: Option<u32>, strings: &StringDat) -> DialogStep {
         match self.pending {
             Pending::Message => self.vm.dismiss_message(),
-            Pending::Choice => self.vm.select_choice(choice),
+            Pending::Choice => self
+                .vm
+                .select_choice(choice.map(|row| option_number(&self.shown, row))),
             Pending::Start => {}
         }
         self.run(strings)
@@ -382,7 +389,9 @@ impl DialogRunner {
                 StepResult::AwaitMessageAck => self.vm.dismiss_message(),
                 StepResult::AwaitChoice(c) => {
                     self.pending = Pending::Choice;
-                    let (text, choices) = choice_text(strings, c.message_id, &c.params);
+                    let (text, options) = choice_text(strings, c.message_id, &c.params);
+                    let (shown, choices) = visible_options(options, c.hidden_mask);
+                    self.shown = shown;
                     return DialogStep::Frame(DialogFrame {
                         speaker_index: Some(c.speaker_index),
                         text,
@@ -420,6 +429,28 @@ fn message_text(strings: &StringDat, message_id: u32, params: &[i32]) -> String 
     )
 }
 
+/// The options that the script does not hide, each with its number. A script that hides all of
+/// them would leave the player with no answer, so then all of them stay.
+fn visible_options(options: Vec<String>, hidden_mask: u32) -> (Vec<u32>, Vec<String>) {
+    // A place in the list with no battlefield has only a dot.
+    let unused = |text: &str| !text.contains(char::is_alphanumeric);
+    let hidden = |number: u32, text: &str| {
+        hidden_mask.checked_shr(number).unwrap_or(0) & 1 == 1 || unused(text)
+    };
+    let all_hidden = (0u32..)
+        .zip(&options)
+        .all(|(number, text)| hidden(number, text));
+    (0u32..)
+        .zip(options)
+        .filter(|(number, text)| all_hidden || !hidden(*number, text))
+        .unzip()
+}
+
+/// The number that the script knows for a row of the frame.
+fn option_number(shown: &[u32], row: u32) -> u32 {
+    shown.get(row as usize).copied().unwrap_or(row)
+}
+
 /// Split a menu entry into its prompt and selectable options via the faithful
 /// Selection marker (`StringDat::menu`); falls back to the first-line-is-prompt
 /// heuristic for entries that lack it.
@@ -450,9 +481,10 @@ fn choice_text(strings: &StringDat, message_id: u32, params: &[i32]) -> (String,
 pub fn clean_display(s: &str, params: &[i32]) -> String {
     let stripped = strip_marker(s, AUTO_MARKER_PREFIX);
     let stripped = strip_marker(&stripped, SET_COLOR_MARKER_PREFIX);
-    resolve_choice_brackets(&stripped, params)
-        .trim()
-        .to_string()
+    let counted = resolve_brackets(&stripped, PLURAL_MARKER_PREFIX, |n| {
+        usize::from(params.get(n) != Some(&1))
+    });
+    resolve_choice_brackets(&counted, params).trim().to_string()
 }
 
 /// Remove every `prefix…}` run — a formatting marker with no visible text.
@@ -487,10 +519,21 @@ const UNRESOLVED_CHOICE_ALT: usize = 0;
 /// that parameter is unavailable we take [`UNRESOLVED_CHOICE_ALT`]. A
 /// `{Choice:N}` with no immediately-following bracket is left verbatim.
 fn resolve_choice_brackets(s: &str, params: &[i32]) -> String {
+    resolve_brackets(s, CHOICE_MARKER_PREFIX, |n| {
+        params
+            .get(n)
+            .and_then(|&v| usize::try_from(v).ok())
+            .unwrap_or(UNRESOLVED_CHOICE_ALT)
+    })
+}
+
+/// Put one of the alternatives in the place of each `prefixN}[a/b]`. `select` gives the number of
+/// the alternative for the parameter `N`.
+fn resolve_brackets(s: &str, prefix: &str, select: impl Fn(usize) -> usize) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
-    while let Some(pos) = rest.find(CHOICE_MARKER_PREFIX) {
-        let after_tag = &rest[pos + CHOICE_MARKER_PREFIX.len()..];
+    while let Some(pos) = rest.find(prefix) {
+        let after_tag = &rest[pos + prefix.len()..];
         let Some(close) = after_tag.find('}') else {
             break;
         };
@@ -504,10 +547,7 @@ fn resolve_choice_brackets(s: &str, params: &[i32]) -> String {
                 let alts: Vec<&str> = inner[..end].split('/').collect();
                 let selected = after_tag[..close]
                     .parse::<usize>()
-                    .ok()
-                    .and_then(|n| params.get(n))
-                    .and_then(|&v| usize::try_from(v).ok())
-                    .unwrap_or(UNRESOLVED_CHOICE_ALT);
+                    .map_or(UNRESOLVED_CHOICE_ALT, &select);
                 let chosen = alts
                     .get(selected)
                     .or_else(|| alts.first())
@@ -517,7 +557,7 @@ fn resolve_choice_brackets(s: &str, params: &[i32]) -> String {
                 rest = &inner[end + 1..];
             }
             None => {
-                let consumed = pos + CHOICE_MARKER_PREFIX.len() + close + 1;
+                let consumed = pos + prefix.len() + close + 1;
                 out.push_str(&rest[..consumed]);
                 rest = &rest[consumed..];
             }
@@ -615,6 +655,18 @@ mod tests {
         assert_eq!(frame.choices, vec!["Yes".to_string(), "No".to_string()]);
     }
 
+    #[test]
+    fn a_hidden_option_is_not_shown_and_the_others_keep_their_numbers() {
+        let options = || vec!["None".to_string(), "One".to_string(), "Two".to_string()];
+        let (shown, choices) = visible_options(options(), 0b010);
+        assert_eq!(choices, vec!["None".to_string(), "Two".to_string()]);
+        assert_eq!(option_number(&shown, 1), 2);
+        let (shown, choices) = visible_options(options(), 0b111);
+        assert_eq!((shown.len(), choices.len()), (3, 3));
+        // An answer that is not a row of the frame goes to the script as it is.
+        assert_eq!(option_number(&shown, 9), 9);
+    }
+
     /// A scene that opens on a fade: `advance` yields `Waiting`, the host
     /// clock carries it to the frame, and the player's answer ends it. Pins
     /// the runner plumbing between [`EventVm::tick`] and the session.
@@ -685,6 +737,15 @@ mod tests {
         assert_eq!(
             clean_display("Good luck, {Choice:0}!", &[]),
             "Good luck, {Choice:0}!"
+        );
+    }
+
+    #[test]
+    fn a_plural_follows_its_number() {
+        let line = "{Num:0} minute{Plural:0}[/s], {Num:1} second{Plural:1}[/s]";
+        assert_eq!(
+            clean_display(line, &[1, 0]),
+            "{Num:0} minute, {Num:1} seconds"
         );
     }
 

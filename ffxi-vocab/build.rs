@@ -808,6 +808,11 @@ fn parse_lua_table(src: &str, table: &str) -> Result<Vec<(u16, String)>> {
         if comment.is_empty() || is_non_message_annotation(&comment) {
             continue;
         }
+        // A comment can explain the message and then give its text in quotation marks.
+        let comment = match comment.split('"').nth(1) {
+            Some(quoted) if comment.ends_with('"') => quoted.to_string(),
+            _ => comment,
+        };
         if seen.insert(id) {
             out.push((id, comment));
         }

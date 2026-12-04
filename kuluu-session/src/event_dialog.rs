@@ -8,9 +8,10 @@
 
 use std::sync::Arc;
 
+use ffxi_dat::d_msg::{HelpTexts, ASSAULT_FILE_ID};
 use ffxi_dat::dmsg::{
-    plain_marker, StringDat, MARKER_CHOCOBO_NAME, MARKER_ITEM, MARKER_KEY_ITEM, MARKER_NUM,
-    MARKER_PLAYER_NAME, MARKER_SPEAKER_NAME,
+    plain_marker, StringDat, MARKER_ASSAULT, MARKER_CHOCOBO_NAME, MARKER_ITEM, MARKER_KEY_ITEM,
+    MARKER_NUM, MARKER_PLAYER_NAME, MARKER_SPEAKER_NAME,
 };
 use ffxi_dat::event_dat::{EventBlockSource, EventDat};
 use ffxi_dat::DatRoot;
@@ -249,6 +250,9 @@ pub struct DialogSession {
 
 impl DialogSession {
     pub fn new(dat_root: Option<Arc<DatRoot>>, player_name: String) -> Self {
+        if let Some(root) = &dat_root {
+            ASSAULT_NAMES.get_or_init(|| HelpTexts::open(root, ASSAULT_FILE_ID));
+        }
         Self {
             dat_root,
             player_name,
@@ -1936,11 +1940,18 @@ pub fn substitute_text_params(text: String, name: Option<&str>) -> String {
     }
 }
 
+/// The names of the assaults, from the game files.
+static ASSAULT_NAMES: std::sync::OnceLock<HelpTexts> = std::sync::OnceLock::new();
+
 /// Resolve the parameterized number markers the dmsg decoder leaves in dialog
 /// text: `{Num:N}` → `params[N]` (the event's numeric parameters). A marker
 /// whose index is out of range is left as-is so the missing parameter stays
 /// visible in fixtures instead of silently printing a wrong value.
 pub fn substitute_nums(text: String, params: &[i32]) -> String {
+    let text = substitute_param_marker(text, MARKER_ASSAULT, &|index| {
+        let id = u16::try_from(*params.get(index)?).ok()?;
+        ASSAULT_NAMES.get()?.lookup(id).map(str::to_string)
+    });
     substitute_param_marker(text, MARKER_NUM, &|index| {
         params.get(index).map(|v| v.to_string())
     })

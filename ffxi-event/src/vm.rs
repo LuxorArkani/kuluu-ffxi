@@ -43,6 +43,8 @@ pub struct EventChoice {
     pub message_id: u32,
     pub speaker_index: u16,
     pub default_index: u32,
+    /// A set bit hides the option with that number. The other options keep their numbers.
+    pub hidden_mask: u32,
     /// Event numeric parameters — see [`EventMessage::params`].
     pub params: Vec<i32>,
 }
@@ -1349,6 +1351,7 @@ impl EventVm {
             message_id: self.getworkofs(2, 0) as u32,
             speaker_index: self.speaker_index,
             default_index: self.getworkofs(4, 0) as u32,
+            hidden_mask: self.getworkofs(6, 0) as u32,
             params: self.params(),
         });
         self.selection_made = false;
@@ -2002,6 +2005,7 @@ impl EventVm {
                         message_id: self.getworkofs(1, 0) as u32,
                         speaker_index: self.speaker_index,
                         default_index: self.getworkofs(3, 0) as u32,
+                        hidden_mask: self.getworkofs(5, 0) as u32,
                         params: self.params(),
                     });
                     self.selection_made = false;
@@ -4630,6 +4634,7 @@ mod tests {
                 message_id: 900,
                 speaker_index: 5,
                 default_index: 0,
+                hidden_mask: 0,
                 params,
             })
         );
@@ -4928,6 +4933,7 @@ mod tests {
             message_id: 500,
             speaker_index: 5,
             default_index: 0,
+            hidden_mask: 0,
             params: vec![],
         });
         let mut e = vm(data, vec![500, 0]);
@@ -5150,6 +5156,7 @@ mod tests {
             message_id: 500,
             speaker_index: 5,
             default_index: 0,
+            hidden_mask: 0,
             params: vec![],
         });
         let mut e = vm(data, vec![500, 0]);
@@ -6068,6 +6075,7 @@ mod tests {
                 message_id: 500,
                 speaker_index: 5,
                 default_index: 0,
+                hidden_mask: 0,
                 params: vec![],
             })
         );
@@ -6101,6 +6109,7 @@ mod tests {
                 message_id: 500,
                 speaker_index: 5,
                 default_index: 0,
+                hidden_mask: 0,
                 params: vec![],
             })
         );

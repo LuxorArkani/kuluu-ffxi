@@ -580,8 +580,9 @@ fn compose(entry: &[u8], params: &SysMesParams) -> Composed {
             let ch = b as char;
             c.push_text(ch.encode_utf8(&mut [0u8; 4]));
         } else if dmsg::is_sjis_lead(b) {
-            c.push_text("\u{FFFD}"); // cp932 double-byte run not yet mapped
-            c.fully_rendered = false;
+            let symbol = dmsg::wide_symbol(b, entry.get(i + 1).copied());
+            c.push_text(symbol.encode_utf8(&mut [0u8; 4]));
+            c.fully_rendered &= symbol != char::REPLACEMENT_CHARACTER;
             i += 1;
         }
         i += 1;

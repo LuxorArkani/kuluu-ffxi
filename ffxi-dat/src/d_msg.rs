@@ -49,6 +49,8 @@ const LINE_FEED: u8 = 0x0A;
 pub const SPELL_HELP_FILE_ID: u32 = 0xD9B6;
 /// The file id of the ability help text table (same document).
 pub const ABILITY_HELP_FILE_ID: u32 = 0xD9B5;
+/// The names and the orders of the assaults. The index of a record is the number of the assault.
+pub const ASSAULT_FILE_ID: u32 = 0xD9A8;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Field {

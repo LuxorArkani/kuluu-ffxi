@@ -416,10 +416,7 @@ pub fn parse_sql_insert_rows(
                 continue;
             };
 
-            if name.is_empty()
-                || name.chars().all(|c| c == '_')
-                || !name.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
-            {
+            if !name.contains(|c: char| c.is_ascii_alphabetic()) {
                 continue;
             }
             out.push((id, prettify_snake_case(&name)));

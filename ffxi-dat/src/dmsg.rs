@@ -42,11 +42,17 @@ const CC_ITEM: u8 = 0x19;
 const CC_KEY_ITEM: u8 = 0x1a;
 const CC_CHOCOBO_NAME: u8 = 0x1c;
 const CC_SET_COLOR: u8 = 0x1e;
+/// The colour of the line in the chat log, with one byte of data.
+const CC_LOG_COLOR: u8 = 0x1f;
 pub(crate) const CC_AUTO: u8 = 0x7f;
 /// The one 0x7f code POLUtils reads as two bytes (`7f 85`, player-gender
 /// choice); every other `7f <type>` carries one more parameter byte
 /// (POLUtils Things/DialogTableEntry.cs, the 0x7f branch).
 const AUTO_GENDER_CHOICE: u8 = 0x85;
+/// `[singular/plural]`, by the number in a message parameter.
+const AUTO_PLURAL_WORD: u8 = 0x86;
+/// `[/s]`, by the number in a message parameter.
+const AUTO_PLURAL_SUFFIX: u8 = 0x92;
 pub(crate) const PRINTABLE: std::ops::RangeInclusive<u8> = 0x20..=0x7e;
 
 // Inline substitution tag: `01 <len> <kind> <data…>` where `len` is the whole
@@ -91,6 +97,10 @@ pub(crate) const INLINE_KIND_KEY_ITEM: u8 = 0x33;
 /// whose LSB counterpart names the slot `<status>`
 /// (vendor/server/src/map/enums/msg_basic.h MsgBasic UsesSkillGainsEffect).
 pub(crate) const INLINE_KIND_STATUS: u8 = 0x13;
+/// A name from a table of the client. The first value is the number of the table.
+const INLINE_KIND_TABLE: u8 = 0x83;
+/// The value for the table of the assaults, with its size before it.
+const INLINE_TABLE_ASSAULT: [u8; 2] = [0x81, 0x85];
 /// Zone name (system-message table entry 318 lists linkshell-concierge zones).
 pub(crate) const INLINE_KIND_ZONE: u8 = 0x37;
 
@@ -109,6 +119,8 @@ pub const MARKER_KEY_ITEM: &str = "KeyItem";
 pub const MARKER_CHOCOBO_NAME: &str = "ChocoboName";
 pub const MARKER_SET_COLOR: &str = "SetColor";
 pub const MARKER_AUTO: &str = "Auto";
+pub const MARKER_PLURAL: &str = "Plural";
+pub const MARKER_ASSAULT: &str = "Assault";
 
 /// `{Auto` — prefix the render layer strips (an `{Auto:N}` formatting terminator,
 /// or bare `{Auto}`); derived from [`MARKER_AUTO`].
@@ -119,6 +131,8 @@ pub const SET_COLOR_MARKER_PREFIX: &str = "{SetColor";
 /// `{Choice:` — prefix the render layer resolves (`{Choice:N}[a/b]`); derived from
 /// [`MARKER_CHOICE`].
 pub const CHOICE_MARKER_PREFIX: &str = "{Choice:";
+/// `{Plural:` is the prefix that the render layer resolves (`{Plural:N}[one/many]`).
+pub const PLURAL_MARKER_PREFIX: &str = "{Plural:";
 
 // The event-message box's continue-prompt codes (research/cexi-docs/dialog/
 // format.md): the box renders the entry's text and then waits at the prompt
@@ -579,6 +593,19 @@ pub(crate) fn is_sjis_lead(b: u8) -> bool {
     matches!(b, 0x81..=0x9F | 0xE0..=0xFC)
 }
 
+/// The symbols of two bytes that the English texts use. The bytes `87 b2` and `87 b3` are the
+/// quotation marks around the name of a battlefield.
+pub(crate) fn wide_symbol(lead: u8, trail: Option<u8>) -> char {
+    match (lead, trail) {
+        (0x87, Some(0xb2 | 0xb3)) | (0x81, Some(0x67 | 0x68)) => '"',
+        (0x81, Some(0x65 | 0x66)) => '\'',
+        (0x81, Some(0x40)) => ' ',
+        (0x81, Some(0x60)) => '~',
+        (0x81, Some(0x99 | 0x9a)) => '*',
+        _ => char::REPLACEMENT_CHARACTER,
+    }
+}
+
 /// Decode an XOR-decoded dialog entry. Control codes per POLUtils
 /// `Things/DialogTableEntry.cs`; the parameterized ones consume a following byte.
 fn decode_dialog_text(bytes: &[u8]) -> String {
@@ -588,6 +615,7 @@ fn decode_dialog_text(bytes: &[u8]) -> String {
         let b = bytes[i];
         match b {
             CC_SET_X | CC_SET_Y => i += 2,
+            CC_LOG_COLOR => i += 1,
             CC_NEWLINE => out.push('\n'),
             CC_PLAYER_NAME => push_plain(&mut out, MARKER_PLAYER_NAME),
             CC_SPEAKER_NAME => push_plain(&mut out, MARKER_SPEAKER_NAME),
@@ -598,6 +626,15 @@ fn decode_dialog_text(bytes: &[u8]) -> String {
             CC_KEY_ITEM => push_param(&mut out, bytes, &mut i, MARKER_KEY_ITEM),
             CC_CHOCOBO_NAME => push_param(&mut out, bytes, &mut i, MARKER_CHOCOBO_NAME),
             CC_SET_COLOR => push_param(&mut out, bytes, &mut i, MARKER_SET_COLOR),
+            CC_AUTO
+                if matches!(
+                    bytes.get(i + 1),
+                    Some(&AUTO_PLURAL_WORD | &AUTO_PLURAL_SUFFIX)
+                ) =>
+            {
+                i += 1;
+                push_param(&mut out, bytes, &mut i, MARKER_PLURAL);
+            }
             CC_AUTO => match bytes.get(i + 1) {
                 Some(&kind) => {
                     out.push_str(&format!("{{{MARKER_AUTO}:{kind}}}"));
@@ -619,7 +656,7 @@ fn decode_dialog_text(bytes: &[u8]) -> String {
             }
             _ if PRINTABLE.contains(&b) => out.push(b as char),
             _ if is_sjis_lead(b) => {
-                out.push('\u{FFFD}'); // cp932 double-byte run not yet mapped
+                out.push(wide_symbol(b, bytes.get(i + 1).copied()));
                 i += 1; // skip the trail byte too
             }
             _ => {} // other control bytes: drop
@@ -664,6 +701,7 @@ pub(crate) fn parse_inline_tag(bytes: &[u8], at: usize) -> Option<InlineTag> {
         | INLINE_KIND_ITEM_COUNTED
         | INLINE_KIND_ITEM_COUNTED_PLURAL => Some(MARKER_ITEM),
         INLINE_KIND_KEY_ITEM => Some(MARKER_KEY_ITEM),
+        INLINE_KIND_TABLE if data.starts_with(&INLINE_TABLE_ASSAULT) => Some(MARKER_ASSAULT),
         // Recognized but not rendered: consumed whole so its data bytes never
         // leak as text.
         INLINE_KIND_ZONE => None,
@@ -873,6 +911,27 @@ mod tests {
         ];
         let dat = StringDat::parse(&synth(&[&entry])).expect("parse");
         assert_eq!(dat.param_slots(0), Some(0));
+    }
+
+    #[test]
+    fn the_name_of_an_assault_comes_from_a_parameter() {
+        assert_eq!(
+            decode_dialog_text(&[0x01, 0x08, 0x83, 0x81, 0x85, 0x80, 0x82, 0x80, 0x80, 0x80, 0x2e]),
+            format!("{{{MARKER_ASSAULT}:0}}.")
+        );
+    }
+
+    #[test]
+    fn a_colour_code_and_a_quotation_mark_are_not_letters() {
+        assert_eq!(decode_dialog_text(b"\x1f\x8dYou will"), "You will");
+        assert_eq!(
+            decode_dialog_text(b"\x87\xb2Copycat\x87\xb3!"),
+            "\"Copycat\"!"
+        );
+        assert_eq!(
+            decode_dialog_text(b"minute\x7f\x92\x03[/s]"),
+            format!("minute{PLURAL_MARKER_PREFIX}3}}[/s]")
+        );
     }
 
     #[test]
