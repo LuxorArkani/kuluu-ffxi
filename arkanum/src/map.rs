@@ -281,7 +281,8 @@ pub(crate) fn area_name(zone: Option<u16>) -> String {
 }
 
 /// The names that have an apostrophe at the end of a word.
-const POSSESSIVES: [(&str, &str); 4] = [
+const POSSESSIVES: [(&str, &str); 5] = [
+    ("Delkfutts ", "Delkfutt's "),
     ("Carpenters ", "Carpenters' "),
     ("Sealions ", "Sealion's "),
     ("Dragons ", "Dragon's "),

@@ -232,6 +232,12 @@ pub fn hello_system(
     let now = time.elapsed_secs_f64();
     let here = (id, snap.zone_generation);
     if library.greeted != Some(here) {
+        if library.greeted.is_some_and(|(last, _)| last != id) {
+            // These belong to the character before this one.
+            for topic in ["quests", "queststeps", "questscan"] {
+                library.documents.remove(topic);
+            }
+        }
         library.greeted = Some(here);
         library.known = false;
         library.foes.clear();

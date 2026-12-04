@@ -387,14 +387,39 @@ fn size_at(yalms: f32) -> f32 {
     SIGN_NEAR_PX + (SIGN_FAR_PX - SIGN_NEAR_PX) * far
 }
 
+/// The place over the name of an entity, or over the entity when its name has no place.
+pub fn over_name(transform: &Transform, anchor: Option<Vec3>) -> Vec3 {
+    match anchor {
+        Some(anchor) => anchor + Vec3::Y * SIGN_OVER_NAME_YALMS,
+        None => transform.translation + Vec3::Y * RISE_WITHOUT_ANCHOR,
+    }
+}
+
+/// Where a place in the world is on the screen.
+#[derive(SystemParam)]
+pub struct ScreenPlace<'w, 's> {
+    settings: Res<'w, GraphicsSettings>,
+    ui_scale: Res<'w, UiScale>,
+    cameras: Query<'w, 's, (&'static Camera, &'static Transform), With<OperatorCamera>>,
+}
+
+impl ScreenPlace<'_, '_> {
+    /// The place on the screen, and how far it is from the camera.
+    pub fn of(&self, at: Vec3) -> Option<(Vec2, f32)> {
+        let (camera, eye) = self.cameras.single().ok()?;
+        let screen = camera
+            .world_to_viewport(&GlobalTransform::from(*eye), at)
+            .ok()?;
+        let scale = self.settings.render_scale() * self.ui_scale.0.max(f32::EPSILON);
+        Some((screen / scale, eye.translation.distance(at)))
+    }
+}
+
 /// Puts the signs over the enemies and over the ground.
-#[allow(clippy::type_complexity)]
 pub fn update_mark_signs(
     library: Res<Library>,
     scene: Res<SceneState>,
-    settings: Res<GraphicsSettings>,
-    ui_scale: Res<UiScale>,
-    cameras: Query<(&Camera, &Transform), With<OperatorCamera>>,
+    screen: ScreenPlace,
     world: Query<(
         &Transform,
         &WorldEntity,
@@ -403,18 +428,12 @@ pub fn update_mark_signs(
     )>,
     mut signs: Query<(&MarkSign, &mut Node)>,
 ) {
-    let Ok((camera, eye)) = cameras.single() else {
-        return;
-    };
     let marks = read_marks(library.get("marks"));
     let place_of = |mark: Mark| match mark {
         Mark::Foe(id) => {
             let (transform, _, locator, mounted) =
                 world.iter().find(|(_, entity, _, _)| entity.id == id)?;
-            let top = match nameplate_anchor(transform, locator, mounted) {
-                Some(anchor) => anchor + Vec3::Y * SIGN_OVER_NAME_YALMS,
-                None => transform.translation + Vec3::Y * RISE_WITHOUT_ANCHOR,
-            };
+            let top = over_name(transform, nameplate_anchor(transform, locator, mounted));
             Some((top, SIGN_OVER_NAME_PX))
         }
         Mark::Ground(zone, at) => (scene.snapshot.zone_id == Some(zone))
@@ -422,11 +441,8 @@ pub fn update_mark_signs(
     };
     for (sign, mut node) in &mut signs {
         let shown = marks[sign.0].and_then(place_of).and_then(|(at, rise)| {
-            let screen = camera
-                .world_to_viewport(&GlobalTransform::from(*eye), at)
-                .ok()?;
-            let screen = screen / settings.render_scale() / ui_scale.0.max(f32::EPSILON);
-            Some((screen, rise, size_at(eye.translation.distance(at))))
+            let (at, yalms) = screen.of(at)?;
+            Some((at, rise, size_at(yalms)))
         });
         let Some((at, rise, size)) = shown else {
             if node.display != Display::None {
@@ -443,7 +459,7 @@ pub fn update_mark_signs(
 
 /// The width of the picture of a sign, as a part of its height. The picture has an empty part
 /// below the sign.
-const SIGN_WIDTH: f32 = 0.5;
+pub const SIGN_WIDTH: f32 = 0.5;
 
 /// The rings around the signs on the ground.
 pub fn draw_mark_rings(

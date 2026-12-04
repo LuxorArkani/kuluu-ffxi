@@ -34,6 +34,8 @@ mod orders;
 mod panel;
 mod party;
 mod portrait;
+mod quest_signs;
+mod quests;
 mod rule_text;
 mod rules;
 mod sets;
@@ -216,6 +218,7 @@ fn main() -> Result<()> {
         panel::PanelPlugin::<crafts::CraftsUi>::default(),
         panel::PanelPlugin::<mail::MailUi>::default(),
         panel::PanelPlugin::<market::MarketUi>::default(),
+        panel::PanelPlugin::<quests::QuestsUi>::default(),
         panel::PanelPlugin::<sets::SetsUi>::default(),
     ));
     // The click rules of Arkanum take the place of the click system of the engine.
@@ -241,7 +244,8 @@ fn main() -> Result<()> {
         .init_resource::<library::Library>()
         .init_resource::<texts::Texts>()
         .init_resource::<sets::MacroRun>()
-        .init_resource::<marks::MarksUi>();
+        .init_resource::<marks::MarksUi>()
+        .init_resource::<quest_signs::QuestSteps>();
     kuluu::view_native::action_bar::register_store(&mut app);
 
     app.add_systems(
@@ -279,6 +283,7 @@ fn main() -> Result<()> {
             interact::spawn_prompt,
             strip::spawn_strip,
             marks::spawn_marks,
+            quest_signs::spawn_quest_signs,
         ),
     );
     app.add_systems(
@@ -389,6 +394,19 @@ fn main() -> Result<()> {
             .chain()
             .run_if(in_world)
             .after(chat::chat_input_system)
+            .before(targeting::click_system),
+    );
+    app.add_systems(
+        Update,
+        (
+            quest_signs::read_steps_system,
+            quest_signs::update_quest_list,
+            quest_signs::update_world_signs,
+            quest_signs::update_map_signs,
+        )
+            .chain()
+            .run_if(in_world)
+            .after(map::update_map_markers)
             .before(targeting::click_system),
     );
     app.add_systems(

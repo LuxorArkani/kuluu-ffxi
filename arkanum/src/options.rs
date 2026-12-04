@@ -13,6 +13,7 @@ const OPTIONS_FILE: &str = "arkanum-options.txt";
 const NO_KEY: &str = "none";
 /// The name of a key option starts with this.
 const KEY_PREFIX: &str = "key-";
+const HIDDEN_QUEST: &str = "hidden-quest";
 
 /// A window that has a key or a button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -40,6 +41,8 @@ pub enum WindowKey {
     Sets,
     /// The signs for enemies and places.
     Marks,
+    /// The quests and the missions.
+    Quests,
     /// The notorious monsters.
     Hunts,
     /// The details of an enemy.
@@ -50,7 +53,7 @@ pub enum WindowKey {
 }
 
 impl WindowKey {
-    pub const EACH: [WindowKey; 18] = [
+    pub const EACH: [WindowKey; 19] = [
         WindowKey::Bag,
         WindowKey::Spells,
         WindowKey::Character,
@@ -65,6 +68,7 @@ impl WindowKey {
         WindowKey::Market,
         WindowKey::Sets,
         WindowKey::Marks,
+        WindowKey::Quests,
         WindowKey::Hunts,
         WindowKey::Enemy,
         WindowKey::Windows,
@@ -88,6 +92,7 @@ impl WindowKey {
             WindowKey::Market => "market",
             WindowKey::Sets => "sets",
             WindowKey::Marks => "marks",
+            WindowKey::Quests => "quests",
             WindowKey::Hunts => "hunts",
             WindowKey::Enemy => "enemy",
             WindowKey::Windows => "windows",
@@ -111,6 +116,7 @@ impl WindowKey {
             WindowKey::Market => "Auction house",
             WindowKey::Sets => "Macros and gear sets",
             WindowKey::Marks => "Marks",
+            WindowKey::Quests => "Quests and missions",
             WindowKey::Hunts => "Notorious monsters",
             WindowKey::Enemy => "Enemy details",
             WindowKey::Windows => "More",
@@ -134,6 +140,7 @@ impl WindowKey {
             WindowKey::Market => Some(KeyCode::KeyU),
             WindowKey::Sets => Some(KeyCode::KeyY),
             WindowKey::Marks => Some(KeyCode::KeyX),
+            WindowKey::Quests => Some(KeyCode::KeyQ),
             WindowKey::Hunts => Some(KeyCode::KeyH),
             WindowKey::Enemy => Some(KeyCode::KeyV),
             WindowKey::Windows => Some(KeyCode::KeyO),
@@ -154,15 +161,26 @@ pub enum Switch {
     NextEnemy,
     /// The level of an enemy is before its name.
     EnemyLevels,
+    /// The quests of the character are below the small map.
+    QuestList,
+    /// The people with a quest have a sign.
+    QuestSigns,
 }
 
 impl Switch {
-    pub const EACH: [Switch; 2] = [Switch::NextEnemy, Switch::EnemyLevels];
+    pub const EACH: [Switch; 4] = [
+        Switch::NextEnemy,
+        Switch::EnemyLevels,
+        Switch::QuestList,
+        Switch::QuestSigns,
+    ];
 
     fn name(self) -> &'static str {
         match self {
             Switch::NextEnemy => "next-enemy",
             Switch::EnemyLevels => "enemy-levels",
+            Switch::QuestList => "quest-list",
+            Switch::QuestSigns => "quest-signs",
         }
     }
 
@@ -170,6 +188,8 @@ impl Switch {
         match self {
             Switch::NextEnemy => "Turn to the next enemy after a kill",
             Switch::EnemyLevels => "Show the level by the name of an enemy",
+            Switch::QuestList => "Show your quests below the small map",
+            Switch::QuestSigns => "Show signs for quests in the world and on the map",
         }
     }
 
@@ -183,12 +203,22 @@ impl Switch {
                 "The colour of the level shows how difficult the enemy is for you. An enemy with ! \
                  attacks when it notices you."
             }
+            Switch::QuestList => {
+                "The list has the next step of each quest and mission. You can hide one of them in \
+                 the window for the quests."
+            }
+            Switch::QuestSigns => {
+                "! is a person with a new quest. ? is the next step of a quest that you have. A \
+                 grey ? needs an item that you do not have."
+            }
         }
     }
 
     fn usual(self) -> bool {
         match self {
-            Switch::NextEnemy | Switch::EnemyLevels => true,
+            Switch::NextEnemy | Switch::EnemyLevels | Switch::QuestList | Switch::QuestSigns => {
+                true
+            }
         }
     }
 }
@@ -197,6 +227,8 @@ impl Switch {
 pub struct Options {
     switches: Vec<bool>,
     keys: Vec<Option<KeyCode>>,
+    /// The quests that are not on the screen, by their name in [`crate::quests::QuestKey::code`].
+    hidden_quests: Vec<String>,
     /// The settings window waits for the new key of a window. No key opens a window in this time.
     pub rebinding: bool,
 }
@@ -206,6 +238,7 @@ impl Default for Options {
         Self {
             switches: Switch::EACH.map(Switch::usual).to_vec(),
             keys: WindowKey::EACH.map(WindowKey::usual_key).to_vec(),
+            hidden_quests: Vec::new(),
             rebinding: false,
         }
     }
@@ -314,6 +347,9 @@ impl Options {
             if let Some(switch) = Switch::EACH.iter().find(|one| one.name() == name) {
                 options.set(*switch, value == "on");
             }
+            if name == HIDDEN_QUEST {
+                options.hide(value.to_string(), true);
+            }
             let window = name
                 .strip_prefix(KEY_PREFIX)
                 .and_then(|name| WindowKey::EACH.iter().find(|one| one.name() == name));
@@ -335,7 +371,11 @@ impl Options {
         let keys = WindowKey::EACH
             .iter()
             .map(|one| format!("{KEY_PREFIX}{} {}\n", one.name(), key_label(self.key(*one))));
-        switches.chain(keys).collect()
+        let quests = self
+            .hidden_quests
+            .iter()
+            .map(|quest| format!("{HIDDEN_QUEST} {quest}\n"));
+        switches.chain(keys).chain(quests).collect()
     }
 
     pub fn save(&self) {
@@ -356,6 +396,17 @@ impl Options {
 
     pub fn set(&mut self, switch: Switch, on: bool) {
         self.switches[place(&Switch::EACH, switch)] = on;
+    }
+
+    pub fn hides(&self, quest: &str) -> bool {
+        self.hidden_quests.iter().any(|one| one == quest)
+    }
+
+    pub fn hide(&mut self, quest: String, hidden: bool) {
+        self.hidden_quests.retain(|one| *one != quest);
+        if hidden {
+            self.hidden_quests.push(quest);
+        }
     }
 
     pub fn key(&self, window: WindowKey) -> Option<KeyCode> {
@@ -431,6 +482,7 @@ mod tests {
         options.set(Switch::NextEnemy, false);
         options.set_key(WindowKey::Spells, Some(KeyCode::KeyK));
         options.set_key(WindowKey::Map, None);
+        options.hide("quest 3 5".to_string(), true);
         assert_eq!(Options::parse(&options.format()), options);
         assert_eq!(Options::parse("a line\nkey-none K\n"), Options::default());
     }
