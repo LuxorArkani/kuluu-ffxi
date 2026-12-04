@@ -7,9 +7,14 @@ const DECOMPRESS_MAX_LEAF_BYTE: u32 = 0xFF;
 // indexed by a signed byte.
 const COMPRESS_TABLE_MIN_ENTRIES: usize = 0x200;
 
+/// The first byte of a payload that the jump table coded.
+const FLAG_CODED: u8 = 1;
+/// The first byte of a payload that the server sent as it is, because the code made it larger.
+const FLAG_RAW: u8 = 0;
+
 #[derive(Debug, thiserror::Error)]
 pub enum ZlibError {
-    #[error("invalid magic byte: expected 0x01, got 0x{0:02x}")]
+    #[error("invalid magic byte: expected 0x00 or 0x01, got 0x{0:02x}")]
     BadMagic(u8),
     #[error("output buffer overflow ({0} bytes produced, max {1})")]
     OutputOverflow(usize, usize),
@@ -55,10 +60,17 @@ impl DecompressTable {
         if input.is_empty() {
             return Err(ZlibError::Truncated);
         }
-        if input[0] != 1 {
-            return Err(ZlibError::BadMagic(input[0]));
-        }
         let data = &input[1..];
+        match input[0] {
+            FLAG_CODED => {}
+            FLAG_RAW => {
+                return data
+                    .get(..bit_count / 8)
+                    .map(<[u8]>::to_vec)
+                    .ok_or(ZlibError::Truncated);
+            }
+            other => return Err(ZlibError::BadMagic(other)),
+        }
         let mut out: Vec<u8> = Vec::with_capacity(bit_count);
         let mut node = self.root_idx;
         for i in 0..bit_count {
@@ -156,5 +168,20 @@ mod tests {
             let out = dec.decompress(&encoded, payload_bits).unwrap();
             assert_eq!(&out, input, "roundtrip failed for {input:?}");
         }
+    }
+
+    #[test]
+    fn a_raw_payload_is_copied_and_a_short_one_is_refused() {
+        let dec = DecompressTable::new().unwrap();
+        let wire = [FLAG_RAW, 0xAA, 0xBB, 0xCC];
+        assert_eq!(dec.decompress(&wire, 16).unwrap(), [0xAA, 0xBB]);
+        assert!(matches!(
+            dec.decompress(&wire, 32),
+            Err(ZlibError::Truncated)
+        ));
+        assert!(matches!(
+            dec.decompress(&[2, 0], 8),
+            Err(ZlibError::BadMagic(2))
+        ));
     }
 }
