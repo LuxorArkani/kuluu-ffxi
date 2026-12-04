@@ -30,6 +30,7 @@ mod target_frame;
 mod targeting;
 mod trade;
 mod ui;
+mod world;
 
 use std::sync::Arc;
 
@@ -198,7 +199,8 @@ fn main() -> Result<()> {
         .init_resource::<companions::CompanionsUi>()
         .init_resource::<rules::RulesUi>()
         .init_resource::<loot::SharedPool>()
-        .init_resource::<menu::GameMenu>();
+        .init_resource::<menu::GameMenu>()
+        .init_resource::<world::WorldUi>();
     kuluu::view_native::action_bar::register_store(&mut app);
 
     app.add_systems(
@@ -232,6 +234,7 @@ fn main() -> Result<()> {
             book::spawn_book,
             sheet::spawn_sheet,
             companions::spawn_companions,
+            world::spawn_world,
             interact::spawn_prompt,
         ),
     );
@@ -330,6 +333,8 @@ fn main() -> Result<()> {
             companions::update_companions_cells,
             rules::rules_input_system,
             rules::update_rules,
+            world::world_input_system,
+            world::update_world,
         )
             .chain()
             .run_if(in_world)

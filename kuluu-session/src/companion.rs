@@ -4,11 +4,13 @@
 //! A companion is a different character of the account of the player. The server module puts it
 //! in the world with no client. The client asks with lines in the Say channel, which the module
 //! reads and does not show. The module answers with packet 0x1F0, which no packet of the game
-//! uses. The layout is that of `modules/arkanum/companion.cpp` in the server tree. The offsets
+//! uses. The layout is that of `modules/arkanum/companion.cpp` in the server tree, and for the
+//! world settings that of `modules/arkanum/world_settings.cpp`. The offsets
 //! here are in the body of the packet, which starts after the 4 bytes of the header.
 
 use kuluu_snapshot::{
     CompanionAction, CompanionBag, CompanionEntry, CompanionItem, CompanionRule, CompanionSheet,
+    WorldSetting, WorldSettingKind,
 };
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +30,18 @@ const KIND_GIVEN: u8 = 7;
 const KIND_ORDERED: u8 = 8;
 const KIND_LOOTED: u8 = 9;
 const KIND_CALLED: u8 = 10;
+const KIND_SETTING: u8 = 11;
+
+const SETTING_INDEX_OFFSET: usize = 2;
+const SETTING_KIND_OFFSET: usize = 3;
+const SETTING_VALUE_OFFSET: usize = 4;
+const SETTING_NORMAL_OFFSET: usize = 8;
+const SETTING_LOW_OFFSET: usize = 12;
+const SETTING_HIGH_OFFSET: usize = 16;
+const SETTING_STEP_OFFSET: usize = 20;
+const SETTING_TEXTS_OFFSET: usize = 24;
+/// The client keeps the numbers of a setting in thousandths.
+const SETTING_SCALE: f32 = 1000.0;
 
 const CALLED_STATE_OFFSET: usize = 2;
 const CALLED_WAY_OFFSET: usize = 3;
@@ -119,7 +133,7 @@ pub enum LootAction {
 }
 
 /// What the player asks of the server module.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "request", rename_all = "snake_case")]
 pub enum CompanionRequest {
     /// The characters of the account.
@@ -159,6 +173,10 @@ pub enum CompanionRequest {
         action: LootAction,
         slot: u8,
     },
+    /// The rules of the world that a player can change.
+    Settings,
+    /// Change one rule of the world. The value is in thousandths. No value is the normal value.
+    SetSetting { name: String, value: Option<i32> },
 }
 
 impl CompanionRequest {
@@ -203,6 +221,11 @@ impl CompanionRequest {
                 action,
                 slot,
             } => format!("!!loot {char_id} {} {slot}", *action as u8),
+            CompanionRequest::Settings => "!!settings".to_string(),
+            CompanionRequest::SetSetting { name, value } => match value {
+                Some(value) => format!("!!setting {name} {}", *value as f32 / SETTING_SCALE),
+                None => format!("!!setting {name} default"),
+            },
         }
     }
 }
@@ -258,6 +281,10 @@ pub enum CompanionUpdate {
         char_id: u32,
         total_ms: u32,
     },
+    /// One rule of the world. The server sends each of them, and one again after a change.
+    Setting {
+        setting: Box<WorldSetting>,
+    },
 }
 
 /// The answer of the server to a request for the control of a companion. The client stays in
@@ -309,6 +336,36 @@ fn u16_at(body: &[u8], at: usize) -> Option<u16> {
 
 fn u32_at(body: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(body.get(at..at + 4)?.try_into().ok()?))
+}
+
+fn thousandths_at(body: &[u8], at: usize) -> Option<i32> {
+    Some((f32_at(body, at)? * SETTING_SCALE).round() as i32)
+}
+
+fn decode_setting(body: &[u8]) -> Option<WorldSetting> {
+    let mut texts = body
+        .get(SETTING_TEXTS_OFFSET..)?
+        .split(|byte| *byte == 0)
+        .map(|text| String::from_utf8_lossy(text).into_owned());
+    Some(WorldSetting {
+        index: *body.get(SETTING_INDEX_OFFSET)?,
+        kind: match *body.get(SETTING_KIND_OFFSET)? {
+            0 => WorldSettingKind::Switch,
+            1 => WorldSettingKind::Rate,
+            2 => WorldSettingKind::Percent,
+            _ => WorldSettingKind::Number,
+        },
+        value: thousandths_at(body, SETTING_VALUE_OFFSET)?,
+        normal: thousandths_at(body, SETTING_NORMAL_OFFSET)?,
+        low: thousandths_at(body, SETTING_LOW_OFFSET)?,
+        high: thousandths_at(body, SETTING_HIGH_OFFSET)?,
+        step: thousandths_at(body, SETTING_STEP_OFFSET)?,
+        name: texts.next()?,
+        section: texts.next()?,
+        label: texts.next()?,
+        unit: texts.next()?,
+        explanation: texts.next()?,
+    })
 }
 
 /// Reads the body of the packet. A body that is too short for what it says gives `None`.
@@ -433,6 +490,9 @@ pub fn decode(body: &[u8]) -> Option<CompanionUpdate> {
             goes: *body.get(CALLED_WAY_OFFSET)? != 0,
             char_id: u32_at(body, CALLED_ID_OFFSET)?,
             total_ms: u32_at(body, CALLED_TIME_OFFSET)?,
+        }),
+        KIND_SETTING => Some(CompanionUpdate::Setting {
+            setting: Box::new(decode_setting(body)?),
         }),
         KIND_ACTIONS => {
             let mut actions = Vec::with_capacity(count);
@@ -772,6 +832,43 @@ mod tests {
     }
 
     #[test]
+    fn a_world_setting_has_its_numbers_and_its_texts() {
+        let mut body = vec![KIND_SETTING, 38, 5, 1];
+        for number in [1.5f32, 1.0, 0.0, 10.0, 0.05] {
+            body.extend_from_slice(&number.to_le_bytes());
+        }
+        body.extend_from_slice(b"drops\0Loot\0Items\0\0The chance.\0\0\0");
+        let Some(CompanionUpdate::Setting { setting }) = decode(&body) else {
+            panic!("the body is a setting");
+        };
+        assert_eq!(
+            *setting,
+            WorldSetting {
+                index: 5,
+                kind: WorldSettingKind::Rate,
+                value: 1500,
+                normal: 1000,
+                low: 0,
+                high: 10_000,
+                step: 50,
+                name: "drops".to_string(),
+                section: "Loot".to_string(),
+                label: "Items".to_string(),
+                unit: String::new(),
+                explanation: "The chance.".to_string(),
+            }
+        );
+        let set = |value| CompanionRequest::SetSetting {
+            name: "drops".to_string(),
+            value,
+        };
+        assert_eq!(CompanionRequest::Settings.line(), "!!settings");
+        assert_eq!(set(Some(1250)).line(), "!!setting drops 1.25");
+        assert_eq!(set(Some(2000)).line(), "!!setting drops 2");
+        assert_eq!(set(None).line(), "!!setting drops default");
+    }
+
+    #[test]
     fn a_body_that_is_too_short_gives_nothing() {
         assert_eq!(decode(&[]), None);
         assert_eq!(decode(&[KIND_ROSTER, 3, 0, 0]), None);
@@ -779,6 +876,7 @@ mod tests {
         assert_eq!(decode(&[KIND_BAG, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), None);
         assert_eq!(decode(&[KIND_LOOTED, 0, 0, 0]), None);
         assert_eq!(decode(&[KIND_CALLED, 1, 0, 0]), None);
-        assert_eq!(decode(&[11, 0, 0, 0]), None);
+        assert_eq!(decode(&[KIND_SETTING, 0, 0, 0]), None);
+        assert_eq!(decode(&[12, 0, 0, 0]), None);
     }
 }

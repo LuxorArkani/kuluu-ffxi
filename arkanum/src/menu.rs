@@ -1,4 +1,5 @@
-//! The game menu: go back to the game, log out, or leave now. Tier: client-only.
+//! The game menu: go back to the game, open the world settings, log out, or
+//! leave now. Tier: client-only.
 //!
 //! Escape opens the menu when it has nothing else to do, and F10 opens it at
 //! any time. A logout takes some seconds on the server. The menu shows the
@@ -13,9 +14,10 @@ use kuluu_session::state::{AgentCommand, ReqLogoutKind};
 use kuluu_snapshot::{SceneSnapshot, Stage};
 
 use crate::ui::{palette, Movable, TextFocus, UiBlock, UnderPointer};
+use crate::world::WorldUi;
 
 const WINDOW_WIDTH_PX: f32 = 320.0;
-const WINDOW_HALF_HEIGHT_PX: f32 = 130.0;
+const WINDOW_HALF_HEIGHT_PX: f32 = 152.0;
 const WINDOW_PAD_PX: f32 = 16.0;
 const WINDOW_GAP_PX: f32 = 8.0;
 const WINDOW_BORDER_PX: f32 = 1.0;
@@ -53,14 +55,16 @@ pub struct GameMenu {
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuButton {
     Resume,
+    World,
     LogOut,
     StopLogOut,
     LeaveNow,
 }
 
 impl MenuButton {
-    const EACH: [MenuButton; 4] = [
+    const EACH: [MenuButton; 5] = [
         MenuButton::Resume,
+        MenuButton::World,
         MenuButton::LogOut,
         MenuButton::StopLogOut,
         MenuButton::LeaveNow,
@@ -69,6 +73,7 @@ impl MenuButton {
     fn label(self) -> &'static str {
         match self {
             MenuButton::Resume => "Back to the game",
+            MenuButton::World => "World settings",
             MenuButton::LogOut => "Log out",
             MenuButton::StopLogOut => "Stop the logout",
             MenuButton::LeaveNow => "Leave now",
@@ -92,6 +97,7 @@ impl View {
         matches!(
             (self, button),
             (View::Choices, MenuButton::Resume)
+                | (View::Choices, MenuButton::World)
                 | (View::Choices, MenuButton::LogOut)
                 | (View::Choices, MenuButton::LeaveNow)
                 | (View::LoggingOut(_), MenuButton::StopLogOut)
@@ -221,6 +227,7 @@ pub fn menu_input_system(
     time: Res<Time<Real>>,
     mut last_count: Local<(Option<u16>, f64)>,
     mut menu: ResMut<GameMenu>,
+    mut world: ResMut<WorldUi>,
     mut focus: ResMut<TextFocus>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -271,6 +278,10 @@ pub fn menu_input_system(
         .filter(|button| clicked && now.shows(*button));
     match pressed {
         Some(MenuButton::Resume) => menu.open = false,
+        Some(MenuButton::World) => {
+            menu.open = false;
+            world.open = true;
+        }
         Some(MenuButton::LogOut) => {
             menu.leaving = true;
             menu.stopped = false;

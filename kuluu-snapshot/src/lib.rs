@@ -840,6 +840,41 @@ pub struct CompanionRules {
     pub actions: Vec<CompanionAction>,
 }
 
+/// Enhanced (Arkanum world settings): how the client shows the value of a setting.
+#[derive(Debug, Clone, Copy, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorldSettingKind {
+    /// 0 is off and 1 is on.
+    #[default]
+    Switch,
+    /// A multiple of the normal amount.
+    Rate,
+    /// From 0 to 1.
+    Percent,
+    /// A number with a unit.
+    Number,
+}
+
+/// Enhanced (Arkanum world settings): one rule of the world that a player can change. All the
+/// texts and the limits come from the server. The numbers are in thousandths.
+#[derive(Debug, Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct WorldSetting {
+    /// The place of the setting in the list of the server.
+    pub index: u8,
+    pub kind: WorldSettingKind,
+    pub value: i32,
+    /// The value when no player changed the setting.
+    pub normal: i32,
+    pub low: i32,
+    pub high: i32,
+    pub step: i32,
+    pub name: String,
+    pub section: String,
+    pub label: String,
+    pub unit: String,
+    pub explanation: String,
+}
+
 /// Enhanced (Arkanum companions): what the server told about the characters of the account.
 #[derive(Debug, Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CompanionBook {
@@ -880,6 +915,9 @@ pub struct CompanionBook {
     /// The last call that ended.
     #[serde(default)]
     pub call_end: CompanionCallEnd,
+    /// The rules of the world, in the sequence of the server.
+    #[serde(default)]
+    pub settings: Vec<WorldSetting>,
 }
 
 /// One companion that comes or goes.

@@ -2722,6 +2722,13 @@ impl SessionState {
                         }
                         entry.actions.extend_from_slice(actions);
                     }
+                    CompanionUpdate::Setting { setting } => {
+                        let settings = &mut self.companions.settings;
+                        match settings.binary_search_by_key(&setting.index, |held| held.index) {
+                            Ok(at) => settings[at] = (**setting).clone(),
+                            Err(at) => settings.insert(at, (**setting).clone()),
+                        }
+                    }
                     CompanionUpdate::Given { cause, .. } => {
                         self.companions.gives = self.companions.gives.wrapping_add(1);
                         self.companions.give_cause = *cause;
