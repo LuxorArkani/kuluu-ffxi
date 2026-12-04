@@ -17,6 +17,7 @@ use crate::state::{
 };
 use ffxi_dat::sysmes::{self, MesBasicDat};
 
+mod chat_pace;
 mod codec;
 mod treasure;
 
@@ -2960,8 +2961,35 @@ async fn keepalive_loop(
     let mut spell_recast_until: std::collections::HashMap<u16, std::time::Instant> =
         std::collections::HashMap::new();
 
+    let mut chat_pace = chat_pace::ChatPace::default();
+
     loop {
+        let now = std::time::Instant::now();
+        let next_line_at = chat_pace.next_at(now);
         tokio::select! {
+            () = tokio::time::sleep_until(next_line_at.unwrap_or(now).into()), if next_line_at.is_some() => {
+                let Some(line) = chat_pace.take_due(std::time::Instant::now()) else {
+                    continue;
+                };
+                let payload = build_subpacket_chat(sub_seq, line.kind, &line.text);
+                tracing::info!(
+                    kind = line.kind,
+                    len = line.text.len(),
+                    sub_seq,
+                    payload_bytes = payload.len(),
+                    "chat send (0x0B5)"
+                );
+                sub_seq = sub_seq.wrapping_add(1);
+                if let Err(e) = map
+                    .send_encrypted(&payload, datagram_header_id(sub_seq), server_last_seq)
+                    .await
+                {
+                    tracing::warn!(error = %e, "chat send failed");
+                } else if let Some((char_id, name)) = line.control {
+                    tracing::info!(char_id, "control request sent");
+                    pending_control = Some((char_id, name, std::time::Instant::now()));
+                }
+            }
             cmd = cmd_rx.recv() => {
                 if let Some(c) = cmd.as_ref() {
                     tracing::debug!(variant = ?std::mem::discriminant(c), "cmd_rx recv");
@@ -3299,30 +3327,13 @@ async fn keepalive_loop(
                     }
                     Some(AgentCommand::Companion { request }) => {
                         // The server module reads this line and does not show it to players.
-                        let payload = build_subpacket_chat(sub_seq, 0, &request.line());
-                        sub_seq = sub_seq.wrapping_add(1);
-                        if let Err(e) = map
-                            .send_encrypted(&payload, datagram_header_id(sub_seq), server_last_seq)
-                            .await
-                        {
-                            tracing::warn!(error = %e, "companion request send failed");
-                        }
+                        chat_pace.push(0, request.line());
                     }
                     Some(AgentCommand::SwapControl { char_id, name }) => {
                         // The server module reads this line and does not show it to players.
                         // The line names the companion that the player takes control of.
                         let line = format!("{CONTROL_REQUEST_LINE} {char_id}");
-                        let payload = build_subpacket_chat(sub_seq, 0, &line);
-                        sub_seq = sub_seq.wrapping_add(1);
-                        if let Err(e) = map
-                            .send_encrypted(&payload, datagram_header_id(sub_seq), server_last_seq)
-                            .await
-                        {
-                            tracing::warn!(error = %e, "control request send failed");
-                        } else {
-                            tracing::info!(char_id, "control request sent");
-                            pending_control = Some((char_id, name, std::time::Instant::now()));
-                        }
+                        chat_pace.push_control(line, char_id, name);
                     }
                     Some(AgentCommand::ReqLogout { kind }) => {
                         last_reqlogout_shutdown = matches!(
@@ -3376,21 +3387,7 @@ async fn keepalive_loop(
                         });
                     }
                     Some(AgentCommand::Chat { kind, text }) => {
-                        let payload = build_subpacket_chat(sub_seq, kind, &text);
-                        tracing::info!(
-                            kind,
-                            len = text.len(),
-                            sub_seq,
-                            payload_bytes = payload.len(),
-                            "chat send (0x0B5)"
-                        );
-                        sub_seq = sub_seq.wrapping_add(1);
-                        if let Err(e) = map
-                            .send_encrypted(&payload, datagram_header_id(sub_seq), server_last_seq)
-                            .await
-                        {
-                            tracing::warn!(error = %e, "chat send failed");
-                        }
+                        chat_pace.push(kind, text);
                     }
                     Some(AgentCommand::Tell { to, text }) => {
                         let payload = build_subpacket_tell(sub_seq, &to, &text);
@@ -4916,7 +4913,10 @@ async fn keepalive_loop(
                     }
                 }
 
-                if !payload.is_empty() {
+                // The server sends only as an answer to a datagram. When the control request left
+                // before the last answer came, its answer waits for the next datagram. One
+                // with no packet in it is sufficient.
+                if !payload.is_empty() || pending_control.is_some() {
                     match map.send_encrypted(&payload, datagram_header_id(sub_seq), server_last_seq).await {
                         Ok(()) => {
                             if resrdy_in_payload {
