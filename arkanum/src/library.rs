@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 use kuluu::view_native::input::CommandTx;
+use kuluu_render::snapshot::system_chat_line;
 use kuluu_render::SceneState;
 use kuluu_session::companion::{CompanionRequest, CompanionUpdate};
 use kuluu_session::state::{AgentCommand, AgentEvent};
@@ -186,6 +187,7 @@ pub fn read_documents_system(
     time: Res<Time<Real>>,
     mut library: ResMut<Library>,
     mut notice: ResMut<Notice>,
+    mut scene: ResMut<SceneState>,
 ) {
     let Some(mut events) = events else {
         return;
@@ -212,6 +214,8 @@ pub fn read_documents_system(
         };
         if let Some(text) = library.take(serial, part, parts, &text) {
             if let Some(line) = library.add(&text, now) {
+                // The line also goes to the chat, where the player can read it later.
+                scene.push_local_toast(system_chat_line(line.clone()));
                 notice.show(line, now);
             }
         }

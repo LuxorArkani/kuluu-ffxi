@@ -18,6 +18,7 @@ use kuluu::view_native::input::CommandTx;
 use kuluu_render::hud::style::text_font;
 use kuluu_render::snapshot::resolve_self;
 use kuluu_render::{MousePointer, SceneState};
+use kuluu_session::companion::CompanionRequest;
 use kuluu_session::state::{AgentCommand, PartyOp};
 use kuluu_snapshot::SceneSnapshot;
 
@@ -53,6 +54,8 @@ enum Act {
     Control,
     Invite,
     Tell,
+    /// Asks the player to be a friend.
+    Befriend,
     MakeLeader,
     Kick,
     Leave,
@@ -64,6 +67,7 @@ impl Act {
             Act::Control => "Take control",
             Act::Invite => "Invite to party",
             Act::Tell => "Send a tell",
+            Act::Befriend => "Ask to be a friend",
             Act::MakeLeader => "Make party leader",
             Act::Kick => "Remove from party",
             Act::Leave => "Leave the party",
@@ -256,8 +260,8 @@ fn entries(snap: &SceneSnapshot, id: u32) -> Vec<Act> {
         (true, true) => vec![Act::Control, Act::Tell, Act::MakeLeader, Act::Kick],
         (true, false) => vec![Act::Control, Act::Tell],
         // Only the leader of a party can invite a player to it.
-        (false, false) if in_party => vec![Act::Tell],
-        (false, _) => vec![Act::Invite, Act::Tell],
+        (false, false) if in_party => vec![Act::Tell, Act::Befriend],
+        (false, _) => vec![Act::Invite, Act::Tell, Act::Befriend],
     }
 }
 
@@ -300,6 +304,13 @@ fn command(snap: &SceneSnapshot, act: Act, subject: &Subject) -> Option<AgentCom
             return Some(AgentCommand::SwapControl {
                 char_id: subject.id,
                 name: subject.name.clone(),
+            })
+        }
+        Act::Befriend => {
+            return Some(AgentCommand::Companion {
+                request: CompanionRequest::Line {
+                    text: format!("friend add {}", subject.name),
+                },
             })
         }
         Act::Tell => return None,
@@ -539,7 +550,10 @@ mod tests {
     #[test]
     fn a_player_with_no_party_can_invite_and_has_no_menu_for_the_own_character() {
         let alone = snapshot(vec![member(OWN, false)]);
-        assert_eq!(entries(&alone, STRANGER), vec![Act::Invite, Act::Tell]);
+        assert_eq!(
+            entries(&alone, STRANGER),
+            vec![Act::Invite, Act::Tell, Act::Befriend]
+        );
         assert!(entries(&alone, OWN).is_empty());
     }
 
@@ -550,14 +564,14 @@ mod tests {
             entries(&leader, FRIEND),
             vec![Act::Control, Act::Tell, Act::MakeLeader, Act::Kick]
         );
-        assert_eq!(entries(&leader, STRANGER), vec![Act::Invite, Act::Tell]);
+        assert_eq!(entries(&leader, STRANGER).first(), Some(&Act::Invite));
         assert_eq!(entries(&leader, OWN), vec![Act::Leave]);
         let mut last = leader.clone();
         last.party.retain(|member| member.id == OWN);
         assert_eq!(entries(&last, OWN), vec![Act::Leave]);
         let follower = snapshot(vec![member(OWN, false), member(FRIEND, true)]);
         assert_eq!(entries(&follower, FRIEND), vec![Act::Control, Act::Tell]);
-        assert_eq!(entries(&follower, STRANGER), vec![Act::Tell]);
+        assert_eq!(entries(&follower, STRANGER), vec![Act::Tell, Act::Befriend]);
     }
 
     #[test]

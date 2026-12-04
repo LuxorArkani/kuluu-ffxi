@@ -16,6 +16,7 @@ mod defeat;
 mod dialogue;
 mod foe;
 mod frames;
+mod friends;
 mod hunts;
 mod interact;
 mod jobs;
@@ -219,6 +220,7 @@ fn main() -> Result<()> {
         panel::PanelPlugin::<mail::MailUi>::default(),
         panel::PanelPlugin::<market::MarketUi>::default(),
         panel::PanelPlugin::<quests::QuestsUi>::default(),
+        panel::PanelPlugin::<friends::FriendsUi>::default(),
         panel::PanelPlugin::<sets::SetsUi>::default(),
     ));
     // The click rules of Arkanum take the place of the click system of the engine.

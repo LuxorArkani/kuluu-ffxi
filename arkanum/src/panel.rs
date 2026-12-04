@@ -22,7 +22,7 @@ use kuluu_session::companion::CompanionRequest;
 use kuluu_session::state::AgentCommand;
 use kuluu_snapshot::SceneSnapshot;
 
-use crate::chat::Commander;
+use crate::chat::{Chat, Commander};
 use crate::library::Library;
 use crate::map::grid_label;
 use crate::options::{Options, WindowAsks, WindowInput, WindowKey};
@@ -118,6 +118,8 @@ pub struct Asks {
     pub look: Option<u32>,
     /// Command lines, as from the chat line.
     pub run: Vec<String>,
+    /// The start of a chat line that the player then ends.
+    pub write: Option<String>,
     /// A command line for a slot of the action bar.
     pub bar: Option<(usize, String)>,
 }
@@ -1132,9 +1134,10 @@ impl PanelOut<'_> {
         if asks.look.is_some() {
             self.look.0 = asks.look;
         }
-        if !asks.run.is_empty() || asks.bar.is_some() {
+        if !asks.run.is_empty() || asks.bar.is_some() || asks.write.is_some() {
             self.lines.run.extend(asks.run);
             self.lines.bar = asks.bar;
+            self.lines.write = asks.write;
         }
     }
 }
@@ -1155,12 +1158,23 @@ pub struct LookAsk(pub Option<u32>);
 pub struct LinesAsk {
     run: Vec<String>,
     bar: Option<(usize, String)>,
+    write: Option<String>,
 }
 
 /// Runs the command lines of the windows.
-pub fn run_lines_system(mut asks: ResMut<LinesAsk>, mut commander: Commander) {
-    if asks.run.is_empty() && asks.bar.is_none() {
+pub fn run_lines_system(
+    mut asks: ResMut<LinesAsk>,
+    mut commander: Commander,
+    mut chat: ResMut<Chat>,
+    mut focus: ResMut<TextFocus>,
+) {
+    if asks.run.is_empty() && asks.bar.is_none() && asks.write.is_none() {
         return;
+    }
+    if let Some(line) = asks.write.take() {
+        chat.input = line;
+        focus.active = true;
+        focus.in_window = false;
     }
     for line in asks.run.drain(..) {
         commander.run(&line);
