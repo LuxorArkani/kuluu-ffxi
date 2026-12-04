@@ -2275,7 +2275,6 @@ fn char_status_attack_promotes_the_pending_engage() {
 #[test]
 fn engage_refused_by_the_server_drops_the_pending_goal() {
     for message_num in [
-        crate::session::MSG_BASIC_WAIT_LONGER,
         crate::session::MSG_BASIC_TOO_FAR_AWAY,
         crate::session::MSG_BASIC_ALREADY_CLAIMED,
         crate::session::MSG_BASIC_CANNOT_ON_THAT_TARGET,
@@ -2295,6 +2294,51 @@ fn engage_refused_by_the_server_drops_the_pending_goal() {
             "a dropped engage is not retried"
         );
     }
+}
+
+/// For some seconds after a kill the server puts an attack off. The player
+/// asked one time, so the client asks again until the fight starts.
+#[test]
+fn an_engage_that_the_server_puts_off_is_asked_for_again() {
+    let mut r = reactor_with_mob_99();
+    r.handle_command(AgentCommand::Engage { target_id: 99 });
+    assert!(attack_issued(&r.tick().commands));
+    let put_off = AgentEvent::EngageRefused {
+        message_num: crate::session::MSG_BASIC_WAIT_LONGER,
+    };
+    for _ in 0..3 {
+        r.observe_event(&put_off);
+        assert!(matches!(
+            r.current_goal(),
+            Goal::Engaging { target_id: 99, .. }
+        ));
+        let ticks = (0..100).position(|_| attack_issued(&r.tick().commands));
+        assert!(ticks.is_some_and(|ticks| ticks > 0), "{ticks:?}");
+    }
+    r.observe_event(&AgentEvent::TargetChanged {
+        target_id: Some(99),
+    });
+    assert!(matches!(
+        r.current_goal(),
+        Goal::Engaged { target_id: 99, .. }
+    ));
+
+    // The player can stop the wait, and the wait has an end.
+    let mut r = reactor_with_mob_99();
+    r.handle_command(AgentCommand::Engage { target_id: 99 });
+    r.tick();
+    let mut asked = 0;
+    while !matches!(r.current_goal(), Goal::Idle) {
+        r.observe_event(&put_off);
+        for _ in 0..100 {
+            if attack_issued(&r.tick().commands) {
+                break;
+            }
+        }
+        asked += 1;
+        assert!(asked < 100);
+    }
+    assert!(asked > 10, "{asked}");
 }
 
 /// A refusal after the accept is some other action's; the standing engage

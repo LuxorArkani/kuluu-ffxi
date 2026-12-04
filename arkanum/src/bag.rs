@@ -30,6 +30,7 @@ use kuluu_session::state::AgentCommand;
 use kuluu_snapshot::{InventoryItem, SceneSnapshot};
 
 use crate::companions::give_targets;
+use crate::options::{WindowInput, WindowKey};
 use crate::targeting::Notice;
 use crate::trade::{self, TradeUi};
 use crate::ui::{palette, Movable, TextFocus, UiBlock, UnderPointer};
@@ -63,7 +64,6 @@ pub const BUTTON_PAD_X_PX: f32 = 10.0;
 pub const BUTTON_PAD_Y_PX: f32 = 4.0;
 const BUTTON_GAP_PX: f32 = 4.0;
 pub const BUTTON_RADIUS_PX: f32 = 4.0;
-const TOGGLE_EDGE_PX: f32 = 16.0;
 pub const BUTTON_IDLE: Color = Color::srgba(1.0, 1.0, 1.0, 0.08);
 pub const BUTTON_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.18);
 pub const CELL_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.14);
@@ -72,7 +72,6 @@ const CELL_PICKED: Color = Color::srgba(0.71, 0.64, 0.48, 0.35);
 const ICON_DIM: Color = Color::srgba(1.0, 1.0, 1.0, 0.22);
 const FOOT_HINT: &str =
     "A right click uses an item or puts it on. Click an equipment slot to see what goes there.";
-const TOGGLE_LABEL: &str = "Bag (B)";
 const USE_LABEL: &str = "Use";
 const EQUIP_LABEL: &str = "Put on";
 const TAKE_OFF_LABEL: &str = "Take off";
@@ -120,10 +119,6 @@ pub enum BagButton {
 
 #[derive(Component)]
 pub struct BagWindow;
-
-/// The button on the screen that opens the window.
-#[derive(Component)]
-pub struct BagToggle;
 
 #[derive(Component)]
 pub struct BagInfo;
@@ -204,24 +199,6 @@ pub fn icon_node() -> Node {
 }
 
 pub fn spawn_bag(mut commands: Commands) {
-    commands.spawn((
-        BagToggle,
-        UiBlock,
-        Node {
-            position_type: PositionType::Absolute,
-            right: Val::Px(TOGGLE_EDGE_PX),
-            bottom: Val::Px(TOGGLE_EDGE_PX),
-            padding: UiRect::axes(Val::Px(BUTTON_PAD_X_PX), Val::Px(BUTTON_PAD_Y_PX)),
-            border: UiRect::all(Val::Px(WINDOW_BORDER_PX)),
-            border_radius: BorderRadius::all(Val::Px(BUTTON_RADIUS_PX)),
-            ..default()
-        },
-        BackgroundColor(palette::PANEL),
-        BorderColor::all(palette::EDGE),
-        Text::new(TOGGLE_LABEL),
-        text_font(TEXT_FONT_PX),
-        TextColor(palette::TEXT),
-    ));
     commands
         .spawn((
             BagWindow,
@@ -600,7 +577,7 @@ fn offer(snap: &SceneSnapshot, ui: &BagUi, target: Option<u32>) -> Offer {
 
 #[allow(clippy::too_many_arguments)]
 pub fn bag_input_system(
-    keys: Res<ButtonInput<KeyCode>>,
+    mut input: WindowInput,
     mouse: Res<ButtonInput<MouseButton>>,
     pointer: Res<MousePointer>,
     under: Res<UnderPointer>,
@@ -611,7 +588,6 @@ pub fn bag_input_system(
     cells: Query<&Cell>,
     gears: Query<&Gear>,
     buttons: Query<&BagButton>,
-    toggles: Query<(), With<BagToggle>>,
     mut ui: ResMut<BagUi>,
     mut focus: ResMut<TextFocus>,
     mut notice: ResMut<Notice>,
@@ -624,17 +600,12 @@ pub fn bag_input_system(
         && !pointer.right_dragged
         && !pointer.right_drag_ended;
     let mut next = *ui;
-    if focus.world_has_keys() {
-        if keys.just_pressed(KeyCode::KeyB) || keys.just_pressed(KeyCode::KeyI) {
-            next.open = !next.open;
-        } else if next.open && keys.just_pressed(KeyCode::Escape) {
-            // Escape closes the window, and that press does nothing else.
-            next.open = false;
-            focus.closed_this_frame = true;
-        }
-    }
-    if left && under.0.iter().any(|e| toggles.contains(*e)) {
+    if input.wants(WindowKey::Bag, &focus) {
         next.open = !next.open;
+    } else if next.open && input.escapes(&focus) {
+        // Escape closes the window, and that press does nothing else.
+        next.open = false;
+        focus.closed_this_frame = true;
     }
     if !next.open {
         next = BagUi::default();
@@ -871,7 +842,7 @@ pub fn update_bag(
     mut fills: ParamSet<(
         Query<(Entity, &Cell, &mut BackgroundColor, &mut BorderColor)>,
         Query<(Entity, &Gear, &mut BackgroundColor, &mut BorderColor)>,
-        Query<(Entity, &mut BackgroundColor), Or<(With<BagButton>, With<BagToggle>)>>,
+        Query<(Entity, &mut BackgroundColor), With<BagButton>>,
     )>,
 ) {
     for (entity, mut fill) in &mut fills.p2() {

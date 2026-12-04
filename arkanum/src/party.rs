@@ -40,7 +40,7 @@ const ENTRY_PAD_X_PX: f32 = 8.0;
 const ENTRY_PAD_Y_PX: f32 = 5.0;
 const ENTRY_RADIUS_PX: f32 = 4.0;
 /// The menu is over each window but the game menu.
-const MENU_LAYER: i32 = 6;
+const MENU_LAYER: i32 = 55;
 /// The largest number of entries that a menu has.
 const MENU_SLOTS: usize = 4;
 const ENTRY_IDLE: Color = Color::srgba(1.0, 1.0, 1.0, 0.06);

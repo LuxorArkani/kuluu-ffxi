@@ -20,6 +20,7 @@ use kuluu_render::minimap::{
 use kuluu_render::nameplate_color::NameColorTable;
 use kuluu_render::{EntityTable, LockOn, MousePointer, SceneState, Target};
 
+use crate::options::{WindowInput, WindowKey};
 use crate::ui::{palette, Movable, TextFocus, UiBlock, UnderPointer};
 
 const FRAME_EDGE_PX: f32 = 16.0;
@@ -240,7 +241,7 @@ pub fn spawn_map(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
 }
 
 pub fn map_input_system(
-    keys: Res<ButtonInput<KeyCode>>,
+    mut input: WindowInput,
     mouse: Res<ButtonInput<MouseButton>>,
     pointer: Res<MousePointer>,
     under: Res<UnderPointer>,
@@ -249,14 +250,12 @@ pub fn map_input_system(
     mut focus: ResMut<TextFocus>,
 ) {
     let mut open = ui.open;
-    if focus.world_has_keys() {
-        if keys.just_pressed(KeyCode::KeyM) {
-            open = !open;
-        } else if open && keys.just_pressed(KeyCode::Escape) {
-            // Escape closes the window, and that press does nothing else.
-            open = false;
-            focus.closed_this_frame = true;
-        }
+    if input.wants(WindowKey::Map, &focus) {
+        open = !open;
+    } else if open && input.escapes(&focus) {
+        // Escape closes the window, and that press does nothing else.
+        open = false;
+        focus.closed_this_frame = true;
     }
     let clicked =
         mouse.just_released(MouseButton::Left) && !pointer.left_dragged && !pointer.left_drag_ended;

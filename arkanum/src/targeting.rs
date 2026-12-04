@@ -18,6 +18,7 @@ use kuluu_snapshot::{Entity, EntityKind, ReactorGoal, SceneSnapshot};
 
 use crate::menu::GameMenu;
 use crate::movement::heading_to_forward;
+use crate::options::{Options, Switch};
 use crate::party::PlayerMenu;
 use crate::ui::{PointerOnUi, TextFocus};
 
@@ -32,6 +33,13 @@ const DOUBLE_CLICK_SECS: f64 = 0.4;
 const NOTICE_SECS: f64 = 3.0;
 /// After a swap of control, the program waits this long for the fight of the new character.
 const SWAP_ADOPT_SECS: f64 = 5.0;
+
+/// The next enemy is not farther than this, so that the character has it in reach soon.
+const NEXT_ENEMY_YALMS: f32 = 20.0;
+/// An enemy that attacks a character is not farther from it than this.
+const MELEE_YALMS: f32 = 6.0;
+/// The program looks for the next enemy for this long after a kill.
+const NEXT_ENEMY_SECS: f64 = 2.0;
 
 /// A short line for the player, such as the reason that an action did not start.
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
@@ -314,6 +322,86 @@ pub fn swap_target_system(
     }
 }
 
+/// The fight that ended, until the program found the next enemy.
+#[derive(Default)]
+pub struct FightWatch {
+    fought: Option<u32>,
+    ended: Option<(u32, f64)>,
+}
+
+/// An enemy that already fights the party: the party has the claim, or it attacks a member.
+fn fights_party(snap: &SceneSnapshot, entity: &Entity) -> bool {
+    if entity.kind != EntityKind::Mob || !entity.is_targetable() || entity.hp_pct == Some(0) {
+        return false;
+    }
+    if engage::claimed_by_other(entity, snap.self_char_id, &snap.party) {
+        return false;
+    }
+    // The server tells no target for an enemy. One that attacks and that nobody claimed attacks a
+    // character next to it.
+    let attacks = entity.animation == ffxi_proto::decode::animation::ATTACK
+        && snap.entities.iter().any(|member| {
+            snap.party.iter().any(|one| one.id == member.id)
+                && distance(member.pos, entity.pos) <= MELEE_YALMS
+        });
+    attacks || engage::claimed_by_party(entity, snap.self_char_id, &snap.party)
+}
+
+fn next_enemy(snap: &SceneSnapshot, defeated: u32) -> Option<u32> {
+    let self_pos = snap.self_pos.pos;
+    snap.entities
+        .iter()
+        .filter(|entity| entity.id != defeated && fights_party(snap, entity))
+        .map(|entity| (entity.id, distance(entity.pos, self_pos)))
+        .filter(|(_, yalms)| *yalms <= NEXT_ENEMY_YALMS)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(id, _)| id)
+}
+
+/// After the enemy is defeated, the character attacks the nearest enemy that already fights the
+/// party. A fight that the player stopped has no next enemy.
+pub fn next_enemy_system(
+    scene: Res<SceneState>,
+    options: Res<Options>,
+    time: Res<Time<Real>>,
+    cmd_tx: Option<Res<CommandTx>>,
+    mut target: ResMut<Target>,
+    mut watch: Local<FightWatch>,
+) {
+    let snap = &scene.snapshot;
+    let now = time.elapsed_secs_f64();
+    let fought = engaged(snap);
+    if watch.fought != fought {
+        watch.ended = match (watch.fought, fought) {
+            (Some(enemy), None) => Some((enemy, now + NEXT_ENEMY_SECS)),
+            _ => None,
+        };
+        watch.fought = fought;
+    }
+    let Some((enemy, until)) = watch.ended else {
+        return;
+    };
+    let own_choice = target.id.is_some_and(|id| id != enemy);
+    if now > until || own_choice || !options.on(Switch::NextEnemy) {
+        watch.ended = None;
+        return;
+    }
+    let defeated = snap
+        .entities
+        .iter()
+        .find(|entity| entity.id == enemy)
+        .is_none_or(|entity| entity.hp_pct == Some(0));
+    if !defeated {
+        return;
+    }
+    let (Some(next), Some(cmd_tx)) = (next_enemy(snap, enemy), cmd_tx) else {
+        return;
+    };
+    watch.ended = None;
+    target.id = Some(next);
+    let _ = cmd_tx.0.try_send(AgentCommand::Engage { target_id: next });
+}
+
 /// The target goes when its entity leaves the zone or can not be a target.
 pub fn drop_lost_target_system(scene: Res<SceneState>, mut target: ResMut<Target>) {
     let Some(id) = target.id else {
@@ -371,5 +459,55 @@ mod tests {
         // A target that is not in the list starts the list.
         assert_eq!(tab_step(&list, Some(99), false), Some(10));
         assert_eq!(tab_step(&[], Some(10), false), None);
+    }
+
+    fn enemy(id: u32, x: f32) -> Entity {
+        Entity {
+            id,
+            kind: EntityKind::Mob,
+            name: Some("Enemy".to_string()),
+            pos: kuluu_snapshot::Vec3 { x, y: 0.0, z: 0.0 },
+            hp_pct: Some(100),
+            act_index: 0,
+            heading: 0,
+            bt_target_id: 0,
+            face_target: 0,
+            claim_id: 0,
+            speed: 0,
+            speed_base: 0,
+            look: None,
+            animation: 0,
+            animationsub: 0,
+            mount: None,
+            status: 0,
+            char_flags: kuluu_snapshot::CharFlags::default(),
+            monstrosity: false,
+            name_vis: None,
+        }
+    }
+
+    #[test]
+    fn the_next_enemy_is_the_nearest_that_fights_the_party() {
+        const OWN: u32 = 1;
+        let mut snap = SceneSnapshot {
+            self_char_id: Some(OWN),
+            entities: vec![
+                enemy(10, 1.0),
+                enemy(11, 2.0),
+                enemy(12, 5.0),
+                enemy(13, 4.0),
+            ],
+            ..SceneSnapshot::default()
+        };
+        // An enemy at peace is not the next one, however near it is.
+        assert_eq!(next_enemy(&snap, 10), None);
+        snap.entities[2].claim_id = OWN;
+        assert_eq!(next_enemy(&snap, 10), Some(12));
+        snap.entities[3].claim_id = OWN;
+        assert_eq!(next_enemy(&snap, 10), Some(13));
+        snap.entities[3].hp_pct = Some(0);
+        assert_eq!(next_enemy(&snap, 10), Some(12));
+        snap.entities[2].claim_id = OWN + 1;
+        assert_eq!(next_enemy(&snap, 10), None);
     }
 }

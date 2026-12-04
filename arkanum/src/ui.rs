@@ -195,6 +195,8 @@ pub struct UnderPointer(pub Vec<Entity>);
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct TextFocus {
     pub active: bool,
+    /// The text box is in a window, and is not the chat line.
+    pub in_window: bool,
     /// The text box closed on this frame. The key that closed it does nothing else.
     pub closed_this_frame: bool,
 }
@@ -286,6 +288,49 @@ pub fn move_window_system(
     }
 }
 
+/// The layers of the windows. The last window that the player used is on top.
+const FIRST_WINDOW_LAYER: i32 = 1;
+const LAST_WINDOW_LAYER: i32 = 45;
+
+/// A window goes over the other windows when it opens and when the player pushes a button on it.
+pub fn raise_window_system(
+    buttons: Res<ButtonInput<MouseButton>>,
+    under: Res<UnderPointer>,
+    mut windows: Query<(Entity, &Node, &mut GlobalZIndex), With<Movable>>,
+    mut shown: Local<Vec<Entity>>,
+) {
+    let pushed =
+        buttons.just_pressed(MouseButton::Left) || buttons.just_pressed(MouseButton::Right);
+    let mut open = Vec::new();
+    let mut raised = None;
+    for (entity, node, layer) in &windows {
+        if node.display == Display::None || layer.0 > LAST_WINDOW_LAYER {
+            continue;
+        }
+        open.push((layer.0, entity));
+        if !shown.contains(&entity) || (pushed && under.0.contains(&entity)) {
+            raised = Some(entity);
+        }
+    }
+    open.sort();
+    let mut order: Vec<Entity> = open.into_iter().map(|(_, entity)| entity).collect();
+    if let Some(top) = raised {
+        order.retain(|entity| *entity != top);
+        order.push(top);
+        for (place, entity) in order.iter().enumerate() {
+            let layer = (FIRST_WINDOW_LAYER + place as i32).min(LAST_WINDOW_LAYER);
+            if let Ok((_, _, mut old)) = windows.get_mut(*entity) {
+                if old.0 != layer {
+                    old.0 = layer;
+                }
+            }
+        }
+    }
+    if *shown != order {
+        *shown = order;
+    }
+}
+
 pub struct UiPlugin;
 
 impl Plugin for UiPlugin {
@@ -301,6 +346,7 @@ impl Plugin for UiPlugin {
                     pointer_on_ui_system,
                     restore_places_system,
                     move_window_system,
+                    raise_window_system,
                     save_places_system,
                     drag_capture_system,
                     scale_floor_system,

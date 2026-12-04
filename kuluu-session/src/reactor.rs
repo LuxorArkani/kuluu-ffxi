@@ -193,6 +193,17 @@ fn snapshot_goal(goal: &Goal) -> ReactorGoalSnapshot {
 /// Attack with no reply at all, which is the case this bounds.
 const ENGAGE_ACCEPT_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// For some seconds after a fight the server starts no other one
+/// (vendor/server/src/map/ai/controllers/player_controller.cpp
+/// CPlayerController::Engage, m_engageLockedUntil, which attack_state.cpp sets
+/// from the delay of the weapon). It answers with WaitLonger. The attack is
+/// asked for again after this time, until the server starts it.
+const ENGAGE_AGAIN: Duration = Duration::from_millis(500);
+
+/// The longest wait for the server to start the fight that it put off. The slowest weapons have a
+/// delay of less than this.
+const ENGAGE_AGAIN_LIMIT: Duration = Duration::from_secs(12);
+
 const FIELD_BAG_CONTAINERS: [u8; 4] = [0, 5, 6, 7];
 
 #[derive(Debug, Default)]
@@ -260,6 +271,10 @@ pub struct Reactor {
     /// Time spent in `Goal::Engaging` with the Attack issued, against
     /// `ENGAGE_ACCEPT_TIMEOUT`.
     engage_wait: Duration,
+    /// How long the server has put the pending engage off.
+    engage_put_off: Duration,
+    /// The time to the next request for the attack that the server put off.
+    engage_again: Option<Duration>,
 
     fishing: FishingMachine,
     fishing_phase_pub: Option<u8>,
@@ -294,6 +309,8 @@ impl Reactor {
             reactor_override: None,
             target_locked: automates_player_input,
             engage_wait: Duration::ZERO,
+            engage_put_off: Duration::ZERO,
+            engage_again: None,
             fishing: FishingMachine::new(automates_player_input),
             fishing_phase_pub: None,
             fishing_pending: Vec::new(),
@@ -485,7 +502,17 @@ impl Reactor {
         // entities/char_entity.cpp CCharEntity::applyTargetRestrictions)
         // changes no server state, so the pending goal is dropped; nothing on
         // the client ever read as engaged.
-        if matches!(ev, AgentEvent::EngageRefused { .. })
+        let put_off = matches!(
+            ev,
+            AgentEvent::EngageRefused { message_num }
+                if *message_num == crate::session::MSG_BASIC_WAIT_LONGER
+        );
+        if put_off
+            && matches!(self.goal, Goal::Engaging { .. })
+            && self.engage_put_off < ENGAGE_AGAIN_LIMIT
+        {
+            self.engage_again = Some(ENGAGE_AGAIN);
+        } else if matches!(ev, AgentEvent::EngageRefused { .. })
             && matches!(self.goal, Goal::Engaging { .. })
         {
             self.goal = Goal::Idle;
@@ -692,6 +719,8 @@ impl Reactor {
                     }
                 } else {
                     self.engage_wait = Duration::ZERO;
+                    self.engage_put_off = Duration::ZERO;
+                    self.engage_again = None;
                     Goal::Engaging {
                         target_id,
                         attack_issued: false,
@@ -1058,6 +1087,17 @@ impl Reactor {
                 target_id,
                 attack_issued,
             } => {
+                if let Some(left) = self.engage_again {
+                    self.engage_put_off += self.cfg.tick;
+                    let left = left.saturating_sub(self.cfg.tick);
+                    if !left.is_zero() {
+                        self.engage_again = Some(left);
+                        return self.tick_engage(target_id, true);
+                    }
+                    self.engage_again = None;
+                    self.engage_wait = Duration::ZERO;
+                    return self.tick_engage(target_id, false);
+                }
                 if attack_issued {
                     self.engage_wait += self.cfg.tick;
                     if self.engage_wait >= ENGAGE_ACCEPT_TIMEOUT {

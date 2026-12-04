@@ -21,6 +21,7 @@ use kuluu_session::companion::CompanionRequest;
 use kuluu_session::state::AgentCommand;
 use kuluu_snapshot::{CompanionBag, CompanionBook, CompanionEntry, CompanionSheet};
 
+use crate::options::{WindowInput, WindowKey};
 use crate::targeting::Notice;
 use crate::ui::{palette, Movable, TextFocus, UiBlock, UnderPointer};
 
@@ -61,15 +62,12 @@ const BAG_COLUMNS: usize = 8;
 const BAG_CELLS: usize = 80;
 const DETAIL_HEIGHT_PX: f32 = 92.0;
 const DETAIL_PAD_PX: f32 = 8.0;
-const TOGGLE_RIGHT_PX: f32 = 312.0;
-const TOGGLE_BOTTOM_PX: f32 = 16.0;
 const BUTTON_IDLE: Color = Color::srgba(1.0, 1.0, 1.0, 0.08);
 const BUTTON_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.18);
 const CELL_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.14);
 const ROW_PICKED: Color = Color::srgba(0.98, 0.86, 0.52, 0.22);
 const SUB_JOB_FILL: Color = Color::srgba(0.62, 0.80, 0.98, 0.18);
 const MANA: Color = Color::srgb(0.25, 0.45, 0.80);
-const TOGGLE_LABEL: &str = "Companions (N)";
 const TITLE: &str = "Companions";
 const NO_ROSTER: &str = "The server did not give the characters yet.";
 const NO_PICK: &str = "Click a character to see it.";
@@ -147,7 +145,6 @@ pub struct CompanionsWindow;
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompanionsButton {
-    Toggle,
     Close,
     /// One row of the list of characters.
     Row(usize),
@@ -556,22 +553,6 @@ fn spawn_bags(row: &mut ChildSpawnerCommands) {
 }
 
 pub fn spawn_companions(mut commands: Commands) {
-    commands.spawn((
-        CompanionsButton::Toggle,
-        UiBlock,
-        Node {
-            position_type: PositionType::Absolute,
-            right: Val::Px(TOGGLE_RIGHT_PX),
-            bottom: Val::Px(TOGGLE_BOTTOM_PX),
-            border: UiRect::all(Val::Px(WINDOW_BORDER_PX)),
-            ..button_node()
-        },
-        BackgroundColor(palette::PANEL),
-        BorderColor::all(palette::EDGE),
-        Text::new(TOGGLE_LABEL),
-        text_font(TEXT_FONT_PX),
-        TextColor(palette::TEXT),
-    ));
     commands
         .spawn((
             CompanionsWindow,
@@ -846,7 +827,7 @@ fn command(button: CompanionsButton, entry: &CompanionEntry) -> Option<AgentComm
 
 #[allow(clippy::too_many_arguments)]
 pub fn companions_input_system(
-    keys: Res<ButtonInput<KeyCode>>,
+    mut input: WindowInput,
     mouse: Res<ButtonInput<MouseButton>>,
     pointer: Res<MousePointer>,
     under: Res<UnderPointer>,
@@ -871,14 +852,12 @@ pub fn companions_input_system(
     let ask = |request: CompanionRequest| send(AgentCommand::Companion { request });
 
     let mut next = *ui;
-    if focus.world_has_keys() {
-        if keys.just_pressed(KeyCode::KeyN) {
-            next.open = !next.open;
-        } else if next.open && keys.just_pressed(KeyCode::Escape) {
-            // Escape closes the window, and that press does nothing else.
-            next.open = false;
-            focus.closed_this_frame = true;
-        }
+    if input.wants(WindowKey::Companions, &focus) {
+        next.open = !next.open;
+    } else if next.open && input.escapes(&focus) {
+        // Escape closes the window, and that press does nothing else.
+        next.open = false;
+        focus.closed_this_frame = true;
     }
     let clicked =
         mouse.just_released(MouseButton::Left) && !pointer.left_dragged && !pointer.left_drag_ended;
@@ -888,7 +867,6 @@ pub fn companions_input_system(
         .find_map(|entity| buttons.get(*entity).ok())
         .filter(|_| clicked)
     {
-        Some(CompanionsButton::Toggle) => next.open = !next.open,
         Some(CompanionsButton::Close) => next.open = false,
         Some(CompanionsButton::Bag(container)) => {
             next.bag = *container;
@@ -1067,7 +1045,7 @@ pub fn update_companions(
             BUTTON_IDLE
         };
         match button {
-            CompanionsButton::Toggle | CompanionsButton::Close => {}
+            CompanionsButton::Close => {}
             CompanionsButton::Row(index) => {
                 let entry = book.roster.get(*index);
                 set_display(&mut node, entry.is_some());

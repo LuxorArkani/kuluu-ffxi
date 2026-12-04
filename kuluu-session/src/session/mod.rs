@@ -1635,13 +1635,16 @@ fn handle_sub_packet(
             }
         }
         s2c::BATTLE_MESSAGE => {
+            emit_engage_refusal_event(sub.data, self_char_id, event_tx);
+            if mes_basic.told_wait_before(sub.data, self_char_id) {
+                return;
+            }
             for line in
                 decode_battle_message(sub.data, name_cache, kind_cache, true, mes_basic.table())
             {
                 let _ = event_tx.send(AgentEvent::ChatLine { line });
             }
             emit_battle_message_audio_event(sub.data, true, event_tx);
-            emit_engage_refusal_event(sub.data, self_char_id, event_tx);
         }
         s2c::BATTLE_MESSAGE2 => {
             for line in
@@ -6056,6 +6059,9 @@ pub(crate) const MSG_BASIC_TOO_FAR_AWAY: u16 = 78;
 pub(crate) const MSG_BASIC_WAIT_LONGER: u16 = 94;
 pub(crate) const MSG_BASIC_CANNOT_ON_THAT_TARGET: u16 = 155;
 pub(crate) const MSG_BASIC_CANNOT_ATTACK_TARGET: u16 = 446;
+const BATTLE_MESSAGE_SIZE: usize = 24;
+/// Two answers of the server that are nearer in time than this are about the same attack.
+const PUT_OFF_QUIET: std::time::Duration = std::time::Duration::from_secs(2);
 const ENGAGE_REFUSAL_IDS: [u16; 5] = [
     MSG_BASIC_ALREADY_CLAIMED,
     MSG_BASIC_TOO_FAR_AWAY,
@@ -6071,7 +6077,7 @@ fn emit_engage_refusal_event(
     self_char_id: u32,
     event_tx: &tokio::sync::broadcast::Sender<AgentEvent>,
 ) {
-    if data.len() < 24 {
+    if data.len() < BATTLE_MESSAGE_SIZE {
         return;
     }
     let cas_id = u32::from_le_bytes(data[0..4].try_into().unwrap());
@@ -6709,11 +6715,31 @@ impl MesBasicTables {
 struct MesBasicResolver {
     root: Option<std::sync::Arc<ffxi_dat::DatRoot>>,
     table: Option<Option<MesBasicTables>>,
+    /// The last time that the server put an attack of the player off.
+    put_off: Option<std::time::Instant>,
 }
 
 impl MesBasicResolver {
     fn new(root: Option<std::sync::Arc<ffxi_dat::DatRoot>>) -> Self {
-        Self { root, table: None }
+        Self {
+            root,
+            table: None,
+            put_off: None,
+        }
+    }
+
+    /// The server put an attack off again. The reactor asks for the attack until the fight starts,
+    /// and one line about that is enough.
+    fn told_wait_before(&mut self, data: &[u8], self_char_id: u32) -> bool {
+        let is_wait = data.len() >= BATTLE_MESSAGE_SIZE
+            && u32::from_le_bytes(data[0..4].try_into().unwrap()) == self_char_id
+            && u16::from_le_bytes(data[20..22].try_into().unwrap()) == MSG_BASIC_WAIT_LONGER;
+        if !is_wait {
+            return false;
+        }
+        let now = std::time::Instant::now();
+        let last = self.put_off.replace(now);
+        last.is_some_and(|at| now - at < PUT_OFF_QUIET)
     }
 
     fn table(&mut self) -> Option<&MesBasicTables> {

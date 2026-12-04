@@ -473,6 +473,10 @@ pub fn chat_input_system(
     if focus.closed_this_frame {
         focus.closed_this_frame = false;
     }
+    if focus.in_window {
+        keys.clear();
+        return;
+    }
     let clicked_box = buttons.just_released(MouseButton::Left)
         && under.0.iter().any(|entity| input_boxes.contains(*entity));
     if clicked_box && !focus.active {
@@ -500,8 +504,8 @@ pub fn chat_input_system(
             Key::Escape => {
                 chat.input.clear();
                 *focus = TextFocus {
-                    active: false,
                     closed_this_frame: true,
+                    ..default()
                 };
             }
             Key::Enter => {
@@ -512,8 +516,8 @@ pub fn chat_input_system(
                     chat.scroll = 0;
                 }
                 *focus = TextFocus {
-                    active: false,
                     closed_this_frame: true,
+                    ..default()
                 };
             }
             Key::Backspace => {
@@ -626,7 +630,7 @@ pub fn update_chat_window(
         }
     }
     if let Ok((mut text, mut colour)) = input.single_mut() {
-        let (value, wanted) = if focus.active {
+        let (value, wanted) = if focus.active && !focus.in_window {
             (format!("{}{CARET}", chat.input), palette::TEXT)
         } else {
             (HINT.to_string(), palette::MUTED)

@@ -13,6 +13,7 @@ use kuluu_render::{MousePointer, SceneState};
 use kuluu_session::state::{AgentCommand, ReqLogoutKind};
 use kuluu_snapshot::{SceneSnapshot, Stage};
 
+use crate::options::{WindowAsks, WindowKey};
 use crate::ui::{palette, Movable, TextFocus, UiBlock, UnderPointer};
 use crate::world::WorldUi;
 
@@ -30,7 +31,7 @@ const BUTTON_RADIUS_PX: f32 = 5.0;
 const TITLE_GAP_PX: f32 = 6.0;
 const HALF_PERCENT: f32 = 50.0;
 /// The menu is over each other window.
-const MENU_LAYER: i32 = 10;
+const MENU_LAYER: i32 = 60;
 const BUTTON_IDLE: Color = Color::srgba(1.0, 1.0, 1.0, 0.08);
 const BUTTON_HOVER: Color = Color::srgba(0.71, 0.64, 0.48, 0.35);
 const TITLE: &str = "Arkanum";
@@ -55,6 +56,7 @@ pub struct GameMenu {
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuButton {
     Resume,
+    Settings,
     World,
     LogOut,
     StopLogOut,
@@ -62,8 +64,9 @@ pub enum MenuButton {
 }
 
 impl MenuButton {
-    const EACH: [MenuButton; 5] = [
+    const EACH: [MenuButton; 6] = [
         MenuButton::Resume,
+        MenuButton::Settings,
         MenuButton::World,
         MenuButton::LogOut,
         MenuButton::StopLogOut,
@@ -73,6 +76,7 @@ impl MenuButton {
     fn label(self) -> &'static str {
         match self {
             MenuButton::Resume => "Back to the game",
+            MenuButton::Settings => "Settings",
             MenuButton::World => "World settings",
             MenuButton::LogOut => "Log out",
             MenuButton::StopLogOut => "Stop the logout",
@@ -97,6 +101,7 @@ impl View {
         matches!(
             (self, button),
             (View::Choices, MenuButton::Resume)
+                | (View::Choices, MenuButton::Settings)
                 | (View::Choices, MenuButton::World)
                 | (View::Choices, MenuButton::LogOut)
                 | (View::Choices, MenuButton::LeaveNow)
@@ -228,6 +233,7 @@ pub fn menu_input_system(
     mut last_count: Local<(Option<u16>, f64)>,
     mut menu: ResMut<GameMenu>,
     mut world: ResMut<WorldUi>,
+    mut asks: ResMut<WindowAsks>,
     mut focus: ResMut<TextFocus>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -278,6 +284,10 @@ pub fn menu_input_system(
         .filter(|button| clicked && now.shows(*button));
     match pressed {
         Some(MenuButton::Resume) => menu.open = false,
+        Some(MenuButton::Settings) => {
+            menu.open = false;
+            asks.ask(WindowKey::Settings);
+        }
         Some(MenuButton::World) => {
             menu.open = false;
             world.open = true;

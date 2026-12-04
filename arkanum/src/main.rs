@@ -20,13 +20,17 @@ mod loot;
 mod map;
 mod menu;
 mod movement;
+mod options;
 mod orders;
+mod panel;
 mod party;
 mod portrait;
 mod rule_text;
 mod rules;
+mod settings;
 mod sheet;
 mod shop;
+mod strip;
 mod target_frame;
 mod targeting;
 mod trade;
@@ -166,6 +170,8 @@ fn main() -> Result<()> {
     .insert_resource(login::Runtime(runtime))
     .insert_resource(login);
     insert_dat_roots(&mut app, dat_root);
+    app.insert_resource(options::Options::load())
+        .init_resource::<options::WindowAsks>();
     app.insert_resource(Time::<Fixed>::from_hz(FIXED_HZ))
         .insert_resource(MouseScheme::Direct)
         .insert_resource(kuluu_render::camera::ChaseBearingHold(true))
@@ -181,6 +187,11 @@ fn main() -> Result<()> {
         ViewerCorePlugin::<NativeSource>::default(),
         MousePlugin,
         ui::UiPlugin,
+    ));
+    settings::load_engine_settings(&mut app);
+    app.add_plugins((
+        panel::PanelKitPlugin,
+        panel::PanelPlugin::<settings::SettingsUi>::default(),
     ));
     // The click rules of Arkanum take the place of the click system of the engine.
     app.insert_resource(kuluu_render::picking::WorldPickingEnabled(false))
@@ -237,6 +248,7 @@ fn main() -> Result<()> {
             companions::spawn_companions,
             world::spawn_world,
             interact::spawn_prompt,
+            strip::spawn_strip,
         ),
     );
     app.add_systems(
@@ -312,6 +324,17 @@ fn main() -> Result<()> {
     );
     app.add_systems(
         Update,
+        (
+            strip::strip_system.before(bag::bag_input_system),
+            settings::bind_key_system,
+            settings::engine_settings_system,
+        )
+            .chain()
+            .run_if(in_world)
+            .after(chat::chat_input_system),
+    );
+    app.add_systems(
+        Update,
         (calls::update_calls, calls::vanish_system)
             .chain()
             .run_if(in_world),
@@ -351,6 +374,7 @@ fn main() -> Result<()> {
             targeting::click_system,
             targeting::tab_system,
             targeting::escape_system,
+            targeting::next_enemy_system,
             targeting::drop_lost_target_system,
             targeting::swap_target_system,
             targeting::tell_target_system,

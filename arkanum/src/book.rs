@@ -17,6 +17,7 @@ use kuluu_render::{MousePointer, SceneState};
 use kuluu_snapshot::SceneSnapshot;
 
 use crate::chat::Commander;
+use crate::options::{WindowInput, WindowKey};
 use crate::ui::{palette, Movable, TextFocus, UiBlock, UnderPointer};
 
 const WINDOW_WIDTH_PX: f32 = 360.0;
@@ -38,8 +39,6 @@ const TAB_PAD_X_PX: f32 = 10.0;
 const TAB_PAD_Y_PX: f32 = 4.0;
 const TAB_GAP_PX: f32 = 4.0;
 const TAB_RADIUS_PX: f32 = 4.0;
-const TOGGLE_RIGHT_PX: f32 = 96.0;
-const TOGGLE_BOTTOM_PX: f32 = 16.0;
 /// The list shows this many rows at one time.
 const LIST_ROWS: usize = 12;
 /// One step of the wheel moves the list by this many rows.
@@ -49,7 +48,6 @@ const BUTTON_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.18);
 const TAB_ACTIVE: Color = Color::srgba(0.71, 0.64, 0.48, 0.35);
 const ROW_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.08);
 const TOO_DEAR: Color = Color::srgb(0.90, 0.45, 0.40);
-const TOGGLE_LABEL: &str = "Spells (P)";
 const FOOT_HINT: &str = "A click uses the action. A right click puts it on the action bar.";
 const EMPTY_LINE: &str = "Your character has none of these.";
 
@@ -71,9 +69,6 @@ pub struct BookUi {
 
 #[derive(Component)]
 pub struct BookWindow;
-
-#[derive(Component)]
-pub struct BookToggle;
 
 #[derive(Component)]
 pub struct BookClose;
@@ -102,22 +97,6 @@ fn button_node() -> Node {
 }
 
 pub fn spawn_book(mut commands: Commands) {
-    commands.spawn((
-        BookToggle,
-        UiBlock,
-        Node {
-            position_type: PositionType::Absolute,
-            right: Val::Px(TOGGLE_RIGHT_PX),
-            bottom: Val::Px(TOGGLE_BOTTOM_PX),
-            border: UiRect::all(Val::Px(WINDOW_BORDER_PX)),
-            ..button_node()
-        },
-        BackgroundColor(palette::PANEL),
-        BorderColor::all(palette::EDGE),
-        Text::new(TOGGLE_LABEL),
-        text_font(ROW_FONT_PX),
-        TextColor(palette::TEXT),
-    ));
     commands
         .spawn((
             BookWindow,
@@ -315,14 +294,13 @@ fn free_slot(slots: &[Option<SlotAction>]) -> Option<usize> {
 
 #[allow(clippy::too_many_arguments)]
 pub fn book_input_system(
-    keys: Res<ButtonInput<KeyCode>>,
+    mut input: WindowInput,
     mouse: Res<ButtonInput<MouseButton>>,
     pointer: Res<MousePointer>,
     under: Res<UnderPointer>,
     rows: Query<&BookRow>,
     tabs: Query<&BookTab>,
     windows: Query<(), With<BookWindow>>,
-    toggles: Query<(), With<BookToggle>>,
     closes: Query<(), With<BookClose>>,
     mut ui: ResMut<BookUi>,
     mut focus: ResMut<TextFocus>,
@@ -334,18 +312,12 @@ pub fn book_input_system(
     let right = mouse.just_released(MouseButton::Right)
         && !pointer.right_dragged
         && !pointer.right_drag_ended;
-    let over = |query: &Query<(), With<BookToggle>>| under.0.iter().any(|e| query.contains(*e));
-    if focus.world_has_keys() {
-        if keys.just_pressed(KeyCode::KeyP) {
-            next.open = !next.open;
-        } else if next.open && keys.just_pressed(KeyCode::Escape) {
-            // Escape closes the window, and that press does nothing else.
-            next.open = false;
-            focus.closed_this_frame = true;
-        }
-    }
-    if left && over(&toggles) {
+    if input.wants(WindowKey::Spells, &focus) {
         next.open = !next.open;
+    } else if next.open && input.escapes(&focus) {
+        // Escape closes the window, and that press does nothing else.
+        next.open = false;
+        focus.closed_this_frame = true;
     }
     if next.open && ui.open {
         let actions = picker_actions(next.tab, &commander.scene.snapshot);
@@ -438,7 +410,7 @@ pub fn update_book(
     mut buttons: Query<
         (Entity, Option<&BookTab>, &mut BackgroundColor),
         (
-            Or<(With<BookTab>, With<BookClose>, With<BookToggle>)>,
+            Or<(With<BookTab>, With<BookClose>)>,
             Without<BookRow>,
             Without<BookIcon>,
         ),

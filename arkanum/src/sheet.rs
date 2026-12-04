@@ -12,6 +12,7 @@ use kuluu_render::snapshot::resolve_self;
 use kuluu_render::{MousePointer, SceneState};
 use kuluu_snapshot::SceneSnapshot;
 
+use crate::options::{WindowInput, WindowKey};
 use crate::ui::{palette, Movable, TextFocus, UiBlock, UnderPointer};
 
 const WINDOW_HOME: Vec2 = Vec2::new(-330.0, -250.0);
@@ -28,11 +29,8 @@ const TEXT_FONT_PX: f32 = 13.0;
 const BUTTON_PAD_X_PX: f32 = 10.0;
 const BUTTON_PAD_Y_PX: f32 = 4.0;
 const BUTTON_RADIUS_PX: f32 = 4.0;
-const TOGGLE_RIGHT_PX: f32 = 198.0;
-const TOGGLE_BOTTOM_PX: f32 = 16.0;
 const BUTTON_IDLE: Color = Color::srgba(1.0, 1.0, 1.0, 0.08);
 const BUTTON_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.18);
-const TOGGLE_LABEL: &str = "Character (C)";
 const NO_DATA: &str = "The server did not give these yet.";
 /// The name of a value has this many characters, so that the numbers are in one column.
 const LABEL_CHARS: usize = 18;
@@ -60,7 +58,6 @@ pub struct SheetWindow;
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SheetButton {
-    Toggle,
     Close,
 }
 
@@ -112,22 +109,6 @@ fn spawn_column(row: &mut ChildSpawnerCommands, heading: &str, blocks: &[SheetTe
 }
 
 pub fn spawn_sheet(mut commands: Commands) {
-    commands.spawn((
-        SheetButton::Toggle,
-        UiBlock,
-        Node {
-            position_type: PositionType::Absolute,
-            right: Val::Px(TOGGLE_RIGHT_PX),
-            bottom: Val::Px(TOGGLE_BOTTOM_PX),
-            border: UiRect::all(Val::Px(WINDOW_BORDER_PX)),
-            ..button_node()
-        },
-        BackgroundColor(palette::PANEL),
-        BorderColor::all(palette::EDGE),
-        Text::new(TOGGLE_LABEL),
-        text_font(TEXT_FONT_PX),
-        TextColor(palette::TEXT),
-    ));
     commands
         .spawn((
             SheetWindow,
@@ -203,7 +184,7 @@ pub fn spawn_sheet(mut commands: Commands) {
 }
 
 pub fn sheet_input_system(
-    keys: Res<ButtonInput<KeyCode>>,
+    mut input: WindowInput,
     mouse: Res<ButtonInput<MouseButton>>,
     pointer: Res<MousePointer>,
     under: Res<UnderPointer>,
@@ -212,14 +193,12 @@ pub fn sheet_input_system(
     mut focus: ResMut<TextFocus>,
 ) {
     let mut open = ui.open;
-    if focus.world_has_keys() {
-        if keys.just_pressed(KeyCode::KeyC) {
-            open = !open;
-        } else if open && keys.just_pressed(KeyCode::Escape) {
-            // Escape closes the window, and that press does nothing else.
-            open = false;
-            focus.closed_this_frame = true;
-        }
+    if input.wants(WindowKey::Character, &focus) {
+        open = !open;
+    } else if open && input.escapes(&focus) {
+        // Escape closes the window, and that press does nothing else.
+        open = false;
+        focus.closed_this_frame = true;
     }
     let clicked =
         mouse.just_released(MouseButton::Left) && !pointer.left_dragged && !pointer.left_drag_ended;
@@ -229,7 +208,6 @@ pub fn sheet_input_system(
         .find_map(|entity| buttons.get(*entity).ok())
         .filter(|_| clicked)
     {
-        Some(SheetButton::Toggle) => open = !open,
         Some(SheetButton::Close) => open = false,
         None => {}
     }
