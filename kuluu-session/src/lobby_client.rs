@@ -1,8 +1,10 @@
 use anyhow::{bail, Context, Result};
+use rustls_pki_types::ServerName;
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::TcpStream,
 };
+use tokio_rustls::TlsConnector;
 
 use ffxi_proto::login::{
     expansion_display, feature_display, lobby_error, CLIENT_VER_ENV, IXFF_TERMINATOR,
@@ -150,6 +152,7 @@ pub struct LobbyClient {
     /// open time.
     /// vendor/server/src/login/view_session.cpp
     pub excode_client: Option<u16>,
+    tls: bool,
 }
 
 /// S2C 0x05: the lobby admitted the client version; the bitmasks say which
@@ -254,9 +257,14 @@ pub fn client_excode_client() -> u16 {
     mask
 }
 
+/// A connection to the lobby, with or without TLS.
+trait LobbyIo: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> LobbyIo for T {}
+type LobbyStream = Box<dyn LobbyIo>;
+
 pub struct LobbyHandle {
-    view: TcpStream,
-    data: TcpStream,
+    view: LobbyStream,
+    data: LobbyStream,
 
     chars: Vec<CharSlot>,
     wire: LobbyWire,
@@ -485,7 +493,15 @@ impl LobbyClient {
             view_port,
             version_code: None,
             excode_client: None,
+            tls: false,
         }
+    }
+
+    /// A server that takes loader version 3 has TLS on the lobby connections also
+    /// (LandSandBoat src/login/handler_session.cpp `handler_session::start`).
+    pub fn with_tls(mut self, tls: bool) -> Self {
+        self.tls = tls;
+        self
     }
 
     pub fn with_version_code(mut self, version_code: Option<String>) -> Self {
@@ -647,11 +663,22 @@ impl LobbyClient {
         Ok(())
     }
 
-    async fn connect(&self, port: u16) -> Result<TcpStream> {
-        lobby_io("TCP connect", async {
-            TcpStream::connect((self.host.as_str(), port))
+    async fn connect(&self, port: u16) -> Result<LobbyStream> {
+        lobby_io("connect", async {
+            let tcp = TcpStream::connect((self.host.as_str(), port))
                 .await
-                .with_context(|| format!("TCP connect to {}:{}", self.host, port))
+                .with_context(|| format!("TCP connect to {}:{}", self.host, port))?;
+            if !self.tls {
+                return Ok(Box::new(tcp) as LobbyStream);
+            }
+            let config = crate::tls::make_client_config(crate::tls::TofuVerifier::new());
+            let name = ServerName::try_from(self.host.clone())
+                .with_context(|| format!("invalid server name: {}", self.host))?;
+            let tls = TlsConnector::from(config)
+                .connect(name, tcp)
+                .await
+                .with_context(|| format!("TLS connect to {}:{}", self.host, port))?;
+            Ok(Box::new(tls) as LobbyStream)
         })
         .await
     }
@@ -703,7 +730,7 @@ fn parse_key_reply(buf: &[u8; KEY_PACKET_SIZE]) -> Result<LobbyKey> {
 /// The 0x26 is answered with the 0x28-byte key on success or LSB's 0x24-byte
 /// error frame when the version lock rejects the client; the latter is a
 /// verdict on this install, so it is an [`AuthRejected`], not a retry.
-async fn read_key_reply(stream: &mut TcpStream) -> Result<LobbyKey> {
+async fn read_key_reply(stream: &mut (impl AsyncRead + Unpin)) -> Result<LobbyKey> {
     let mut size_bytes = [0u8; 4];
     stream
         .read_exact(&mut size_bytes)
@@ -903,7 +930,7 @@ const VIEW_REPLY_RESULT_SIZE: usize = 0x20;
 const VIEW_REPLY_ERROR_SIZE: usize = 0x24;
 const VIEW_REPLY_ERROR_RESULT: u8 = 0x04;
 
-async fn read_create_reply(stream: &mut TcpStream, stage: &str) -> Result<()> {
+async fn read_create_reply(stream: &mut (impl AsyncRead + Unpin), stage: &str) -> Result<()> {
     let mut size_bytes = [0u8; 4];
     stream
         .read_exact(&mut size_bytes)
@@ -937,7 +964,7 @@ async fn read_create_reply(stream: &mut TcpStream, stage: &str) -> Result<()> {
     }
 }
 
-async fn read_data_charlist(stream: &mut TcpStream) -> Result<(CharList, u32)> {
+async fn read_data_charlist(stream: &mut (impl AsyncRead + Unpin)) -> Result<(CharList, u32)> {
     let mut buf = vec![0u8; DATA_CHARLIST_SIZE];
     stream
         .read_exact(&mut buf)
@@ -990,7 +1017,7 @@ const GRAP_ID_MODEL_MASK: u16 = 0x0FFF;
 const GRAP_ID_SLOT_SHIFT: u32 = 12;
 const ZONE_NO2_HIGH_BIT: u8 = 0x01;
 
-async fn parse_view_chr_info2(stream: &mut TcpStream) -> Result<Vec<CharSlot>> {
+async fn parse_view_chr_info2(stream: &mut (impl AsyncRead + Unpin)) -> Result<Vec<CharSlot>> {
     tracing::debug!("lobby: waiting for chr_info2 packet on view socket");
     let mut size_bytes = [0u8; 4];
     stream
@@ -1112,7 +1139,7 @@ const NEXT_LOGIN_SERVER_IP_OFFSET: usize = 56;
 const NEXT_LOGIN_SERVER_PORT_OFFSET: usize = 60;
 
 async fn read_lpkt_next_login(
-    stream: &mut TcpStream,
+    stream: &mut (impl AsyncRead + Unpin),
     char_id: u32,
     key3: &[u8; 20],
 ) -> Result<MapHandoff> {

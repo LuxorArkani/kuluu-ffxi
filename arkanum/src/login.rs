@@ -216,6 +216,78 @@ impl Login {
     }
 }
 
+/// A version of the login protocol.
+struct Loader {
+    version: &'static str,
+    /// The lobby connections have TLS, as the sign-in has.
+    lobby_tls: bool,
+}
+
+/// The versions that the client gives, the newest first. A server takes one of them and refuses
+/// the other ones. The messages are the same in both.
+const LOADERS: [Loader; 2] = [
+    Loader {
+        version: "3.0.0",
+        lobby_tls: true,
+    },
+    Loader {
+        version: "2.2.0",
+        lobby_tls: false,
+    },
+];
+/// The answer of a server to a version that it does not take has these words.
+const VERSION_REFUSAL: &str = "loader version";
+
+/// The address of a server and its three login ports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Address {
+    host: String,
+    auth_port: u16,
+    data_port: u16,
+    view_port: u16,
+}
+
+impl Address {
+    /// The text is `host` or `host:port`. The port is that of the sign-in, and the other two ports
+    /// are moved by the same distance from their usual numbers.
+    fn parse(text: &str) -> Self {
+        let usual = ffxi_proto::login::LOGIN_AUTH_PORT;
+        let (host, auth_port) = text
+            .trim()
+            .rsplit_once(':')
+            .and_then(|(host, port)| Some((host, port.parse().ok()?)))
+            .unwrap_or((text.trim(), usual));
+        let moved = |port: u16| port.wrapping_add(auth_port.wrapping_sub(usual));
+        Self {
+            host: host.to_string(),
+            auth_port,
+            data_port: moved(ffxi_proto::login::LOGIN_DATA_PORT),
+            view_port: moved(ffxi_proto::login::LOGIN_VIEW_PORT),
+        }
+    }
+}
+
+async fn sign_in_to_account(
+    address: &Address,
+    account: &str,
+    password: &str,
+) -> anyhow::Result<(auth_client::AuthSession, &'static Loader)> {
+    let mut refusal = None;
+    for loader in &LOADERS {
+        let auth = auth_client::AuthClient::with_flavor_and_version(
+            address.host.clone(),
+            address.auth_port,
+            auth_client::AuthFlavor::Json,
+            Some(loader.version),
+        );
+        match auth.login(account, password).await {
+            Err(err) if err.to_string().contains(VERSION_REFUSAL) => refusal = Some(err),
+            answer => return answer.map(|session| (session, loader)),
+        }
+    }
+    Err(refusal.unwrap_or_else(|| anyhow::anyhow!("The client has no version of the login.")))
+}
+
 /// Signs in and opens the lobby. Then waits for the character and gives the configuration of
 /// the session.
 async fn sign_in(
@@ -226,23 +298,17 @@ async fn sign_in(
     replies: Sender<Reply>,
     mut choice: tokio::sync::mpsc::Receiver<u32>,
 ) {
-    let auth_port = ffxi_proto::login::LOGIN_AUTH_PORT;
-    let data_port = ffxi_proto::login::LOGIN_DATA_PORT;
-    let view_port = ffxi_proto::login::LOGIN_VIEW_PORT;
-    let auth = auth_client::AuthClient::with_flavor_and_version(
-        server.clone(),
-        auth_port,
-        auth_client::AuthFlavor::Json,
-        None,
-    );
-    let lobby = lobby_client::LobbyClient::new(server.clone(), data_port, view_port);
-    let session_auth = match auth.login(&account, &password).await {
-        Ok(session_auth) => session_auth,
+    let address = Address::parse(&server);
+    let (session_auth, loader) = match sign_in_to_account(&address, &account, &password).await {
+        Ok(signed_in) => signed_in,
         Err(err) => {
             let _ = replies.send(Reply::Failed(sign_in_failure(&err.to_string())));
             return;
         }
     };
+    let lobby =
+        lobby_client::LobbyClient::new(address.host.clone(), address.data_port, address.view_port)
+            .with_tls(loader.lobby_tls);
     let handle = match lobby.open(&session_auth).await {
         Ok(handle) => handle,
         Err(err) => {
@@ -269,11 +335,11 @@ async fn sign_in(
         }
     };
     let _ = replies.send(Reply::Ready(Box::new(session::Config {
-        server,
+        server: address.host,
         map_host_override: None,
-        auth_port,
-        data_port,
-        view_port,
+        auth_port: address.auth_port,
+        data_port: address.data_port,
+        view_port: address.view_port,
         user: account,
         password,
         char_selection: session::CharSelection::Id(char_id),
@@ -765,6 +831,21 @@ pub fn restart_at_login(server: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_port_in_the_address_moves_the_three_login_ports() {
+        let usual = Address::parse(" localhost ");
+        assert_eq!(
+            (usual.host.as_str(), usual.auth_port, usual.view_port),
+            ("localhost", 54231, 54001)
+        );
+        let moved = Address::parse("127.0.0.1:55231");
+        assert_eq!(moved.host, "127.0.0.1");
+        assert_eq!(
+            (moved.auth_port, moved.data_port, moved.view_port),
+            (55231, 55230, 55001)
+        );
+    }
 
     #[test]
     fn tab_goes_through_the_fields_and_back() {
