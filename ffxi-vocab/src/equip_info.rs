@@ -20,7 +20,7 @@ pub fn lookup(item_id: u16) -> Option<EquipInfo> {
             EquipInfo {
                 item_id: id,
                 level,
-                jobs_mask,
+                jobs_mask: crate::era::equipment_jobs(id).unwrap_or(jobs_mask),
                 slot_mask,
             }
         })

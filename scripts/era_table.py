@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Make the table of the spells and abilities that a level 75 era server changes.
+"""Make the table of the spells, abilities and equipment that a level 75 era server changes.
 
 The tables of ffxi-vocab come from the SQL files in vendor/server, which have the values of
 the retail game. A server with the era modules of LandSandBoat has different costs, times and
@@ -24,6 +24,7 @@ JOBS = (
     "war mnk whm blm rdm thf pld drk bst brd rng sam nin drg smn blu cor pup dnc sch geo run"
 ).split()
 TRUST_GROUP = "8"
+EQUIPMENT_SQL = "modules/phoenix/sql/item_equipment.sql"
 
 
 def merge_patch(target, patch):
@@ -102,6 +103,14 @@ def main():
         for row in sql_rows(ROOT / "vendor/server/sql/abilities.sql", "abilities")
     }
 
+    equipment = {
+        int(item): int(jobs)
+        for jobs, item in re.findall(
+            r"SET `jobs` = (\d+) WHERE `itemId` = (\d+)",
+            (args.server / EQUIPMENT_SQL).read_text(encoding="utf-8"),
+        )
+    }
+
     new_spells = [
         (number, *spells[number])
         for number in sorted(spells)
@@ -122,10 +131,14 @@ def main():
         "pub(crate) const ERA_ABILITIES: &[(u16, u8, u16, u16)] = &[",
         *(f"    {row}," for row in new_abilities),
         "];",
+        "// (item id, jobs: bit 0 is job 1)",
+        "pub(crate) const ERA_EQUIPMENT_JOBS: &[(u16, u32)] = &[",
+        *(f"    {row}," for row in sorted(equipment.items())),
+        "];",
     ]
     path = ROOT / "ffxi-vocab/src/era_table.rs"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
-    print(f"{len(new_spells)} spells and {len(new_abilities)} abilities are different")
+    print(f"{len(new_spells)} spells and {len(new_abilities)} abilities are different, and the jobs of {len(equipment)} items")
 
     if args.json:
         data = {
@@ -138,6 +151,7 @@ def main():
                 n: {"job": a[0], "level": a[1], "recast_s": a[2], "timer": a[3]}
                 for n, a in sorted(abilities.items())
             },
+            "equipment_jobs": dict(sorted(equipment.items())),
             "changed_spells": [row[0] for row in new_spells],
             "changed_abilities": [row[0] for row in new_abilities],
             "changed_timers": [

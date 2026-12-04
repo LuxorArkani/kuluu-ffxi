@@ -1360,8 +1360,8 @@ fn handle_sub_packet(
                 // first; wire only as fallback for ids the DAT does not cover.
                 // ffxi-dat/src/npc_names.rs
                 let name = if op == s2c::CHAR_NPC {
-                    npc_name_resolver
-                        .lookup(head.unique_no)
+                    ffxi_vocab::era::monster_name(head.unique_no)
+                        .or_else(|| npc_name_resolver.lookup(head.unique_no))
                         .map(str::to_string)
                         .or(wire_name)
                 } else {

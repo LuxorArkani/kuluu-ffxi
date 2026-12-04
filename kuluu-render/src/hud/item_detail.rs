@@ -56,7 +56,8 @@ pub(crate) fn lookup_static(
         description: s.description,
 
         slot_mask: s.slot_mask as u32,
-        jobs_mask: s.jobs_mask,
+        // The game files have bit 1 for job 1, and the era table has bit 0.
+        jobs_mask: ffxi_vocab::era::equipment_jobs(item_no).map_or(s.jobs_mask, |jobs| jobs << 1),
         races_mask: s.races_mask,
         level: s.level as u16,
         flags: s.flags,
