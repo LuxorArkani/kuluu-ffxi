@@ -5,6 +5,9 @@ include!(concat!(env!("OUT_DIR"), "/spell_recast_time_table.rs"));
 // server enforces before a spell resolves (CSpell::getCastTime). Drives the
 // client cast bar duration and the optimistic cast lock.
 pub fn spell_cast_time_ms(spell_id: u16) -> Option<u16> {
+    if let Some(spell) = crate::era::spell(spell_id) {
+        return Some(spell.cast_ms);
+    }
     SPELL_CAST_TIME_MS
         .binary_search_by_key(&spell_id, |&(k, _)| k)
         .ok()
@@ -16,6 +19,9 @@ pub fn spell_cast_time_ms(spell_id: u16) -> Option<u16> {
 // pre-cast spell-recast list (0x119 ABIL_RECAST is ability-only), so this base
 // value is the client's source for greying spell rows.
 pub fn spell_recast_time_ms(spell_id: u16) -> Option<u32> {
+    if let Some(spell) = crate::era::spell(spell_id) {
+        return Some(spell.recast_ms);
+    }
     SPELL_RECAST_TIME_MS
         .binary_search_by_key(&spell_id, |&(k, _)| k)
         .ok()

@@ -132,6 +132,7 @@ fn main() -> Result<()> {
         )
         .init();
     let args = Args::parse();
+    ffxi_vocab::era::use_level_75_era();
     let dat_root = locate_game_files();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

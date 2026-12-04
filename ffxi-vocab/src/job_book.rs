@@ -8,6 +8,15 @@ include!(concat!(env!("OUT_DIR"), "/ability_book_table.rs"));
 /// not from the level of the job.
 pub const MAX_JOB_LEVEL: u8 = 99;
 
+/// The highest level a job can have on the server of this client.
+fn job_level_cap() -> u8 {
+    if crate::era::is_level_75_era() {
+        crate::era::ERA_JOB_LEVEL
+    } else {
+        MAX_JOB_LEVEL
+    }
+}
+
 /// vendor/server/sql/spell_list.sql `SET @ELEMENT_*`.
 const ELEMENT_NAMES: [&str; 9] = [
     "None", "Fire", "Ice", "Wind", "Earth", "Thunder", "Water", "Light", "Dark",
@@ -45,13 +54,20 @@ pub fn spells_for_job(job: u8) -> Vec<SpellEntry> {
     let mut spells: Vec<SpellEntry> = SPELL_BOOK
         .iter()
         .filter_map(|&(id, mp_cost, element, _, levels)| {
-            let level = *levels.get(slot)?;
-            (1..=MAX_JOB_LEVEL).contains(&level).then_some(SpellEntry {
-                id,
-                level,
-                mp_cost,
-                element,
-            })
+            let era = crate::era::spell(id);
+            let mp_cost = era.as_ref().map_or(mp_cost, |spell| spell.mp_cost);
+            let level = *era
+                .as_ref()
+                .map_or(levels.as_slice(), |spell| spell.levels)
+                .get(slot)?;
+            (1..=job_level_cap())
+                .contains(&level)
+                .then_some(SpellEntry {
+                    id,
+                    level,
+                    mp_cost,
+                    element,
+                })
         })
         .collect();
     spells.sort_by_key(|spell| (spell.level, spell.id));
@@ -66,13 +82,18 @@ pub fn abilities_for_job(job: u8) -> Vec<AbilityEntry> {
     }
     let mut abilities: Vec<AbilityEntry> = ABILITY_BOOK
         .iter()
-        .filter(|&&(_, of_job, level, _, _)| of_job == job && level <= MAX_JOB_LEVEL)
-        .map(|&(id, _, level, recast_secs, main_only)| AbilityEntry {
-            id,
-            level: level.max(1),
-            recast_secs,
-            main_only,
+        .filter(|&&(_, of_job, _, _, _)| of_job == job)
+        .map(|&(id, _, level, recast_secs, main_only)| {
+            let (level, recast_secs) = crate::era::ability(id)
+                .map_or((level, recast_secs), |era| (era.level, era.recast_secs));
+            AbilityEntry {
+                id,
+                level: level.max(1),
+                recast_secs,
+                main_only,
+            }
         })
+        .filter(|ability| ability.level <= job_level_cap())
         .collect();
     abilities.sort_by_key(|ability| (ability.level, ability.id));
     abilities
@@ -82,7 +103,10 @@ pub fn spell(id: u16) -> Option<(u16, u8)> {
     SPELL_BOOK
         .binary_search_by_key(&id, |&(k, _, _, _, _)| k)
         .ok()
-        .map(|i| (SPELL_BOOK[i].1, SPELL_BOOK[i].2))
+        .map(|i| {
+            let mp_cost = crate::era::spell(id).map_or(SPELL_BOOK[i].1, |spell| spell.mp_cost);
+            (mp_cost, SPELL_BOOK[i].2)
+        })
 }
 
 /// The status effect the spell gives, when the server's spell table names one.
@@ -98,7 +122,7 @@ pub fn ability_recast_secs(id: u16) -> Option<u16> {
     ABILITY_BOOK
         .binary_search_by_key(&id, |&(k, _, _, _, _)| k)
         .ok()
-        .map(|i| ABILITY_BOOK[i].3)
+        .map(|i| crate::era::ability(id).map_or(ABILITY_BOOK[i].3, |era| era.recast_secs))
 }
 
 pub fn element_name(element: u8) -> Option<&'static str> {

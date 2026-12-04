@@ -4664,8 +4664,11 @@ impl ActionKind {
     }
 
     fn spell_cast_ms(&self, spell_id: u32, dat_cast_ms: Option<u32>) -> Option<u32> {
-        dat_cast_ms
-            .or_else(|| ffxi_vocab::cast_time::spell_cast_time_ms(spell_id as u16).map(u32::from))
+        let spell_id = spell_id as u16;
+        ffxi_vocab::era::spell_cast_time_ms(spell_id)
+            .map(u32::from)
+            .or(dat_cast_ms)
+            .or_else(|| ffxi_vocab::cast_time::spell_cast_time_ms(spell_id).map(u32::from))
             .filter(|ms| *ms > 0)
     }
 }

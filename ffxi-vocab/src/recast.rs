@@ -4,6 +4,9 @@ include!(concat!(env!("OUT_DIR"), "/ability_recast_id_table.rs"));
 // server keys 0x119 ABIL_RECAST timers by (recasttimer_t::TimerId). 2hr/SP
 // abilities share id 0 (the special timer slot).
 pub fn ability_recast_id(ability_id: u16) -> Option<u16> {
+    if let Some(ability) = crate::era::ability(ability_id) {
+        return Some(ability.timer);
+    }
     ABILITY_RECAST_ID
         .binary_search_by_key(&ability_id, |&(k, _)| k)
         .ok()

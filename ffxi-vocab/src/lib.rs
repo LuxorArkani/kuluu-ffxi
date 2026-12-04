@@ -9,6 +9,7 @@ pub mod cast_time;
 pub mod emote_anim;
 pub mod emote_names;
 pub mod equip_info;
+pub mod era;
 pub mod gil;
 pub mod item_flags;
 pub mod item_names;
