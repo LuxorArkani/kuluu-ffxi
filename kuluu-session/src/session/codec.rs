@@ -33,6 +33,26 @@ pub fn build_subpacket_shop_buy(sync: u16, qty: u32, shop_no: u16, shop_index: u
     buf
 }
 
+// vendor/server/src/map/packets/c2s/0x0ab_guild_buylist.h, 0x0ad_guild_selllist.h
+pub fn build_subpacket_guild_list(sync: u16, opcode: u16) -> Vec<u8> {
+    build_subpacket_header(opcode, 1, sync).to_vec()
+}
+
+// vendor/server/src/map/packets/c2s/0x0aa_guild_buy.h, 0x0ac_guild_sell.h. The slot of a
+// purchase is 0.
+pub fn build_subpacket_guild_trade(
+    sync: u16,
+    opcode: u16,
+    item_no: u16,
+    item_index: u8,
+    quantity: u8,
+) -> Vec<u8> {
+    let mut buf = build_subpacket_header(opcode, 2, sync).to_vec();
+    buf.extend_from_slice(&item_no.to_le_bytes());
+    buf.extend_from_slice(&[item_index, quantity]);
+    buf
+}
+
 // GP_CLI_COMMAND_ITEM_TRANSFER, vendor/server/src/map/packets/c2s/0x036_item_transfer.h:
 // UniqueNo u32, ItemNumTbl u32[10], PropertyItemIndexTbl u8[10], ActIndex u16, ItemNum u8,
 // padding u8[3]. ItemNum is the count of the places that are in use.

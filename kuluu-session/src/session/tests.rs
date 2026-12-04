@@ -3764,6 +3764,39 @@ fn a_zone_change_closes_the_shop() {
 }
 
 #[test]
+fn a_guild_shop_opens_and_asks_for_its_lists_once() {
+    const IRON_ORE: u16 = 643;
+    let (low, high) = (IRON_ORE.to_le_bytes()[0], IRON_ORE.to_le_bytes()[1]);
+    let mut list = vec![0u8; 244];
+    list[0..8].copy_from_slice(&[low, high, 180, 240, 0xA3, 0x02, 0, 0]);
+    list[240..242].copy_from_slice(&[1, 0x80]);
+    let opening = (
+        ffxi_proto::map::s2c::GUILD_OPEN,
+        vec![0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0],
+    );
+    let (shop, _) = shop_session_events(&[
+        opening.clone(),
+        (ffxi_proto::map::s2c::GUILD_BUYLIST, list),
+        (ffxi_proto::map::s2c::GUILD_BUY, vec![low, high, 168, 12]),
+    ]);
+    assert!(shop.guild_lists_wanted);
+    let guild = shop.guild.expect("window open");
+    assert_eq!(guild.vendor_id, 0x0100_0007, "the NPC we talked to");
+    assert_eq!((guild.stock[0].count, guild.stock[0].price), (168, 675));
+    assert_eq!(guild.last_trade.quantity, Some(12));
+
+    let (shop, events) = shop_session_events(&[
+        opening,
+        (
+            ffxi_proto::map::s2c::GUILD_OPEN,
+            vec![1, 0, 0, 0, 0, 0xFF, 0x7F, 0x80],
+        ),
+    ]);
+    assert!(shop.guild.is_none());
+    assert!(events.iter().any(|e| matches!(e, AgentEvent::ShopClosed)));
+}
+
+#[test]
 fn shop_pages_accumulate_at_their_offsets_instead_of_replacing() {
     let page = |offset: u16, last: bool, rows: &[(u16, u32)]| {
         let mut data = vec![0u8; 4 + 12 * rows.len()];
@@ -3879,6 +3912,15 @@ fn shop_buy_packet_layout_matches_server_struct() {
     );
     assert_eq!(buf[12], 0, "PropertyItemIndex = LOC_INVENTORY");
     assert_eq!(&buf[13..16], &[0u8; 3], "padding");
+}
+
+#[test]
+fn guild_packet_layouts_match_server_structs() {
+    let list = build_subpacket_guild_list(0xABCD, ffxi_proto::map::c2s::GUILD_BUYLIST);
+    assert_eq!(list.len(), 4);
+    let sale = build_subpacket_guild_trade(0xABCD, ffxi_proto::map::c2s::GUILD_SELL, 643, 7, 12);
+    assert_eq!(sale.len(), 8);
+    assert_eq!(&sale[4..8], &[0x83, 0x02, 7, 12]);
 }
 
 #[test]

@@ -28,12 +28,13 @@ pub use codec::{
     build_subpacket_auc_lot_in, build_subpacket_auc_work_check, build_subpacket_bazaar_buy,
     build_subpacket_bazaar_exit, build_subpacket_bazaar_list, build_subpacket_buffcancel,
     build_subpacket_camp, build_subpacket_emote_list_req, build_subpacket_equip_inspect,
-    build_subpacket_equip_set, build_subpacket_fishing, build_subpacket_item_move,
-    build_subpacket_item_stack, build_subpacket_item_transfer, build_subpacket_item_use,
-    build_subpacket_motion, build_subpacket_myroom_job, build_subpacket_pbx,
-    build_subpacket_reqlogout, build_subpacket_reqsubmapnum, build_subpacket_shop_buy,
-    build_subpacket_shop_sell_req, build_subpacket_shop_sell_set, build_subpacket_tracking_end,
-    build_subpacket_tracking_list, build_subpacket_tracking_start, log_action_sent,
+    build_subpacket_equip_set, build_subpacket_fishing, build_subpacket_guild_list,
+    build_subpacket_guild_trade, build_subpacket_item_move, build_subpacket_item_stack,
+    build_subpacket_item_transfer, build_subpacket_item_use, build_subpacket_motion,
+    build_subpacket_myroom_job, build_subpacket_pbx, build_subpacket_reqlogout,
+    build_subpacket_reqsubmapnum, build_subpacket_shop_buy, build_subpacket_shop_sell_req,
+    build_subpacket_shop_sell_set, build_subpacket_tracking_end, build_subpacket_tracking_list,
+    build_subpacket_tracking_start, log_action_sent,
 };
 
 struct NpcNameResolver {
@@ -139,6 +140,11 @@ struct ShopSession {
     last_talk_target: u32,
 
     pending_sell: Option<PendingShopAppraisal>,
+
+    guild: Option<kuluu_snapshot::GuildShop>,
+
+    /// The client must ask for the two lists of the guild shop.
+    guild_lists_wanted: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -165,8 +171,45 @@ impl ShopSession {
 
     fn close(&mut self, event_tx: &broadcast::Sender<AgentEvent>) {
         self.pending_sell = None;
-        if self.open.take().is_some() {
+        self.guild_lists_wanted = false;
+        if self.open.take().is_some() | self.guild.take().is_some() {
             let _ = event_tx.send(AgentEvent::ShopClosed);
+        }
+    }
+
+    fn guild_opening(
+        &mut self,
+        opening: crate::guild_shop::Opening,
+        event_tx: &broadcast::Sender<AgentEvent>,
+    ) {
+        let was_open = self.guild.is_some();
+        self.close(event_tx);
+        let just_closed = opening == crate::guild_shop::Opening::JustClosed;
+        if let Some(text) = opening.notice().filter(|_| was_open || !just_closed) {
+            let _ = event_tx.send(AgentEvent::ChatLine {
+                line: ChatLine {
+                    spans: Vec::new(),
+                    channel: ChatChannel::System,
+                    sender: String::new(),
+                    text,
+                    server_ts: 0,
+                },
+            });
+            return;
+        }
+        if opening == crate::guild_shop::Opening::Open {
+            self.guild = Some(kuluu_snapshot::GuildShop {
+                vendor_id: self.last_talk_target,
+                ..Default::default()
+            });
+            self.guild_lists_wanted = true;
+            self.publish_guild(event_tx);
+        }
+    }
+
+    fn publish_guild(&self, event_tx: &broadcast::Sender<AgentEvent>) {
+        if let Some(shop) = self.guild.as_ref() {
+            let _ = event_tx.send(AgentEvent::GuildShopUpdated { shop: shop.clone() });
         }
     }
 
@@ -1644,6 +1687,36 @@ fn handle_sub_packet(
                     });
                 }
                 shop.publish(event_tx);
+            }
+        }
+        s2c::GUILD_OPEN => {
+            if let Some(opening) = crate::guild_shop::decode_opening(sub.data) {
+                shop.guild_opening(opening, event_tx);
+            }
+        }
+        s2c::GUILD_BUYLIST | s2c::GUILD_SELLLIST => {
+            if let (Some(page), Some(guild)) = (
+                crate::guild_shop::decode_list(sub.data),
+                shop.guild.as_mut(),
+            ) {
+                let list = if sub.opcode == s2c::GUILD_BUYLIST {
+                    &mut guild.stock
+                } else {
+                    &mut guild.wanted
+                };
+                crate::guild_shop::merge_page(list, page);
+                shop.publish_guild(event_tx);
+            }
+        }
+        s2c::GUILD_BUY | s2c::GUILD_SELL => {
+            if let (Some(answer), Some(guild)) = (
+                crate::guild_shop::decode_answer(sub.data),
+                shop.guild.as_mut(),
+            ) {
+                answer.apply(guild, sub.opcode == s2c::GUILD_SELL);
+                // The lists of the client can be old when the server refuses.
+                shop.guild_lists_wanted |= answer.refused();
+                shop.publish_guild(event_tx);
             }
         }
         s2c::SHOP_OPEN => {
@@ -3760,6 +3833,38 @@ async fn keepalive_loop(
                             });
                         }
                     }
+                    Some(
+                        command @ (AgentCommand::GuildBuy { .. } | AgentCommand::GuildSell { .. }),
+                    ) => {
+                        let (opcode, item_no, item_index, quantity) = match command {
+                            AgentCommand::GuildSell {
+                                item_no,
+                                item_index,
+                                quantity,
+                            } => (
+                                ffxi_proto::map::c2s::GUILD_SELL,
+                                item_no,
+                                item_index,
+                                quantity,
+                            ),
+                            AgentCommand::GuildBuy { item_no, quantity } => {
+                                (ffxi_proto::map::c2s::GUILD_BUY, item_no, 0, quantity)
+                            }
+                            _ => continue,
+                        };
+                        let payload = build_subpacket_guild_trade(
+                            sub_seq, opcode, item_no, item_index, quantity,
+                        );
+                        sub_seq = sub_seq.wrapping_add(1);
+                        if let Err(e) = map
+                            .send_encrypted(&payload, datagram_header_id(sub_seq), server_last_seq)
+                            .await
+                        {
+                            let _ = event_tx.send(AgentEvent::Error {
+                                message: format!("guild shop send: {e}"),
+                            });
+                        }
+                    }
                     Some(AgentCommand::ShopSellCancel) => {
                         shop_session.retire_appraisals();
                         shop_session.publish(&event_tx);
@@ -5412,6 +5517,29 @@ async fn keepalive_loop(
                                     cert_sha256.clone(),
                                     map.server_addr(),
                                 );
+                            }
+
+                            if std::mem::take(&mut shop_session.guild_lists_wanted) {
+                                let mut payload = Vec::new();
+                                for opcode in [
+                                    ffxi_proto::map::c2s::GUILD_BUYLIST,
+                                    ffxi_proto::map::c2s::GUILD_SELLLIST,
+                                ] {
+                                    payload.extend(build_subpacket_guild_list(sub_seq, opcode));
+                                    sub_seq = sub_seq.wrapping_add(1);
+                                }
+                                if let Err(e) = map
+                                    .send_encrypted(
+                                        &payload,
+                                        datagram_header_id(sub_seq),
+                                        server_last_seq,
+                                    )
+                                    .await
+                                {
+                                    let _ = event_tx.send(AgentEvent::Error {
+                                        message: format!("guild shop send: {e}"),
+                                    });
+                                }
                             }
 
                             if sub.opcode == ffxi_proto::map::s2c::BATTLE2 {

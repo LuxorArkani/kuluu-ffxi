@@ -568,6 +568,9 @@ pub struct SessionState {
     pub shop: Option<ShopState>,
 
     #[serde(default)]
+    pub guild_shop: Option<kuluu_snapshot::GuildShop>,
+
+    #[serde(default)]
     pub status_icons: Vec<u16>,
 
     #[serde(default)]
@@ -1649,6 +1652,7 @@ impl SessionState {
         self.self_casting = None;
         self.dialog = None;
         self.shop = None;
+        self.guild_shop = None;
         self.logout_countdown = None;
         self.death_homepoint_secs = None;
         self.death_menu_offer = None;
@@ -2625,8 +2629,14 @@ impl SessionState {
                 changed
             }
             AgentEvent::ShopClosed => {
-                let changed = self.shop.is_some();
+                let changed = self.shop.is_some() || self.guild_shop.is_some();
                 self.shop = None;
+                self.guild_shop = None;
+                changed
+            }
+            AgentEvent::GuildShopUpdated { shop } => {
+                let changed = self.guild_shop.as_ref() != Some(shop);
+                self.guild_shop = Some(shop.clone());
                 changed
             }
             AgentEvent::ShopSellAppraisal { .. } => false,
@@ -3150,6 +3160,10 @@ pub enum AgentEvent {
 
     ShopUpdated {
         shop: ShopState,
+    },
+
+    GuildShopUpdated {
+        shop: kuluu_snapshot::GuildShop,
     },
 
     /// The shop window went away. There is no close-shop packet — c2s 0x082
@@ -4103,6 +4117,19 @@ pub enum AgentCommand {
     /// (vendor/server/src/map/packets/c2s/0x085_shop_sell_set.cpp process), so
     /// declining is just the client dropping the quote.
     ShopSellCancel,
+
+    /// Buy from the shop of a guild. The server gives what the stock permits.
+    GuildBuy {
+        item_no: u16,
+        quantity: u8,
+    },
+
+    /// Sell the item in slot `item_index` of the bag to the shop of a guild.
+    GuildSell {
+        item_no: u16,
+        item_index: u8,
+        quantity: u8,
+    },
 
     /// Drop the open shop window. Sends nothing — the shop has no close packet
     /// (research/XiPackets client 0x0082 is deprecated and GM-only), so this is

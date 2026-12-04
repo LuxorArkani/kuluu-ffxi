@@ -1118,6 +1118,10 @@ pub struct SceneSnapshot {
     #[serde(default)]
     pub shop: Option<ShopState>,
 
+    /// `Some` while the shop of a guild is open.
+    #[serde(default)]
+    pub guild_shop: Option<GuildShop>,
+
     /// `Some` while a delivery box is open (drives the dedicated delivery screen).
     #[serde(default)]
     pub delivery_box: Option<DeliveryBoxState>,
@@ -1821,6 +1825,41 @@ pub struct DeliveryBoxState {
     /// Outgoing: recipient name resolution state.
     #[serde(default)]
     pub recipient_status: RecipientStatus,
+}
+
+/// The shop of a guild. It has a limited stock, and it buys only some items.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuildShop {
+    /// The entity id of the NPC, or 0 when the client does not know it.
+    pub vendor_id: u32,
+    /// The items that the shop sells today.
+    pub stock: Vec<GuildItem>,
+    /// The items that the shop buys.
+    pub wanted: Vec<GuildItem>,
+    /// The number of answers to a purchase or a sale since the shop opened.
+    pub trades: u32,
+    pub last_trade: GuildTrade,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuildItem {
+    pub item_no: u16,
+    /// The quantity that the shop has.
+    pub count: u8,
+    /// The largest quantity that the shop can have.
+    pub max: u8,
+    pub price: u32,
+}
+
+/// The answer of the server to a purchase or a sale.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuildTrade {
+    /// The player sold. Otherwise the player bought.
+    pub sale: bool,
+    /// 0 when the server refused.
+    pub item_no: u16,
+    /// None when the shop took only a part of the quantity, or refused.
+    pub quantity: Option<u8>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

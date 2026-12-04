@@ -14,6 +14,7 @@ pub mod delivery_box;
 pub mod event_dialog;
 pub mod fishing;
 pub mod goal_store;
+pub mod guild_shop;
 pub mod local_menu;
 
 pub mod lobby_client;

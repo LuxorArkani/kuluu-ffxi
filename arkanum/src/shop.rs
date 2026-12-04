@@ -6,9 +6,13 @@
 //! click on a bag row asks the price of the stack. The server gives the price
 //! of a sale, so a sale has two steps. Each command that this module sends is
 //! one that the engine already sends.
+//!
+//! The same window shows the shop of a guild. That shop has a limited stock, and
+//! it buys only some items. Its prices are in the lists, so a sale has one step.
 
 use bevy::prelude::*;
 use ffxi_vocab::gil::group_digits;
+use ffxi_vocab::item_flags::stack_size;
 use kuluu::view_native::input::CommandTx;
 use kuluu_render::hud::action_bar::{SlotIcon, SlotIconLoader};
 use kuluu_render::hud::auction::item_name;
@@ -17,7 +21,7 @@ use kuluu_render::hud::shop::{rows_for, ShopMode, ShopRow, SHOP_NO, VENDOR_RANGE
 use kuluu_render::hud::style::text_font;
 use kuluu_render::{MousePointer, SceneState};
 use kuluu_session::state::AgentCommand;
-use kuluu_snapshot::{SceneSnapshot, ShopSale};
+use kuluu_snapshot::{GuildItem, GuildShop, SceneSnapshot, ShopSale};
 
 use crate::ui::{palette, Movable, TextFocus, UiBlock, UnderPointer};
 
@@ -44,6 +48,8 @@ const BUTTON_RADIUS_PX: f32 = 4.0;
 const HALF_PERCENT: f32 = 50.0;
 /// Each list shows this many rows at one time.
 const PANE_ROWS: usize = 11;
+/// The prices of a guild shop have this many characters, so that the numbers are in one line.
+const PRICE_COLUMN: usize = 10;
 /// One step of the wheel moves a list by this many rows.
 const WHEEL_ROWS: usize = 3;
 /// The server does not sell more than this in one purchase.
@@ -56,6 +62,10 @@ const ROW_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.08);
 const ROW_PICKED: Color = Color::srgba(0.71, 0.64, 0.48, 0.30);
 const TOO_DEAR: Color = Color::srgb(0.90, 0.45, 0.40);
 const FOOT_HINT: &str = "Click an item. A right click buys one, or asks the price of your stack.";
+const GUILD_FOOT_HINT: &str = "Click an item. A right click buys one, or sells your stack.";
+const NO_GIL: &str = "you do not have the gil";
+const SOLD_OUT: &str = "none are left";
+const SHOP_FULL: &str = "the shop has enough of these";
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -73,10 +83,11 @@ impl Side {
         }
     }
 
-    fn heading(self) -> &'static str {
-        match self {
-            Side::Stock => "For sale",
-            Side::Bag => "Your bag",
+    fn heading(self, guild: bool) -> &'static str {
+        match (self, guild) {
+            (Side::Stock, _) => "For sale",
+            (Side::Bag, false) => "Your bag",
+            (Side::Bag, true) => "The items in your bag that the guild buys",
         }
     }
 }
@@ -97,6 +108,10 @@ pub struct ShopUi {
     scroll: [usize; 2],
     /// The player closed the window. It stays closed until the shop goes.
     dismissed: bool,
+    /// The number of answers of the guild shop that the window knows.
+    trades: u32,
+    /// The result of the last trade. It stays until the next click.
+    note: Option<String>,
 }
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,6 +126,12 @@ pub enum ShopButton {
 
 #[derive(Component)]
 pub struct ShopWindow;
+
+#[derive(Component)]
+pub struct ShopTitle;
+
+#[derive(Component)]
+pub struct PaneHeading(Side);
 
 #[derive(Component)]
 pub struct ShopGil;
@@ -166,7 +187,8 @@ fn spawn_pane(window: &mut ChildSpawnerCommands, side: Side) {
         ))
         .with_children(|pane| {
             pane.spawn((
-                Text::new(side.heading()),
+                PaneHeading(side),
+                Text::new(side.heading(false)),
                 text_font(HEADING_FONT_PX),
                 TextColor(palette::MUTED),
                 Pickable::IGNORE,
@@ -275,6 +297,7 @@ pub fn spawn_shop(mut commands: Commands) {
                 ))
                 .with_children(|header| {
                     header.spawn((
+                        ShopTitle,
                         Text::new("Shop"),
                         text_font(TITLE_FONT_PX),
                         TextColor(palette::TEXT),
@@ -348,20 +371,103 @@ pub fn spawn_shop(mut commands: Commands) {
 }
 
 fn rows(side: Side, snap: &SceneSnapshot) -> Vec<ShopRow> {
-    match side {
-        Side::Stock => rows_for(ShopMode::Buy, snap),
-        Side::Bag => rows_for(ShopMode::Sell, snap),
+    match (side, &snap.guild_shop) {
+        (Side::Stock, None) => rows_for(ShopMode::Buy, snap),
+        (Side::Bag, None) => rows_for(ShopMode::Sell, snap),
+        (Side::Stock, Some(guild)) => guild
+            .stock
+            .iter()
+            .map(|item| ShopRow {
+                index: 0,
+                item_no: item.item_no,
+                price: item.price,
+                quantity: u32::from(item.count),
+            })
+            .collect(),
+        (Side::Bag, Some(guild)) => rows_for(ShopMode::Sell, snap)
+            .into_iter()
+            .filter_map(|row| {
+                let price = wanted_item(guild, row.item_no)?.price;
+                Some(ShopRow { price, ..row })
+            })
+            .collect(),
     }
+}
+
+fn wanted_item(guild: &GuildShop, item_no: u16) -> Option<GuildItem> {
+    guild
+        .wanted
+        .iter()
+        .find(|item| item.item_no == item_no)
+        .copied()
+}
+
+fn picked_row(pick: &Pick, snap: &SceneSnapshot) -> Option<ShopRow> {
+    rows(pick.side, snap)
+        .into_iter()
+        .find(|row| row.index == pick.index && row.item_no == pick.item_no)
 }
 
 /// The largest quantity that the pick can have.
 fn quantity_limit(pick: &Pick, snap: &SceneSnapshot) -> u32 {
+    let held = picked_row(pick, snap).map_or(0, |row| row.quantity);
+    let limit = match (pick.side, &snap.guild_shop) {
+        (Side::Stock, None) => MAX_BUY,
+        (Side::Bag, None) => held,
+        (Side::Stock, Some(_)) => held.min(u32::from(stack_size(pick.item_no))),
+        (Side::Bag, Some(guild)) => held.min(wanted_item(guild, pick.item_no).map_or(0, room)),
+    };
+    limit.max(1)
+}
+
+/// The quantity that the guild shop can still buy.
+fn room(item: GuildItem) -> u32 {
+    u32::from(item.max.saturating_sub(item.count))
+}
+
+/// The command of the main button, and of a right click.
+fn command(pick: &Pick, snap: &SceneSnapshot) -> AgentCommand {
+    let guild = snap.guild_shop.is_some();
+    // A guild shop never trades more than a stack, which is below this limit.
+    let small = pick.quantity.min(MAX_BUY) as u8;
     match pick.side {
-        Side::Stock => MAX_BUY,
-        Side::Bag => rows(Side::Bag, snap)
-            .iter()
-            .find(|row| row.index == pick.index && row.item_no == pick.item_no)
-            .map_or(1, |row| row.quantity.max(1)),
+        Side::Stock if guild => AgentCommand::GuildBuy {
+            item_no: pick.item_no,
+            quantity: small,
+        },
+        Side::Bag if guild => AgentCommand::GuildSell {
+            item_no: pick.item_no,
+            item_index: pick.index,
+            quantity: small,
+        },
+        Side::Stock => AgentCommand::ShopBuy {
+            shop_no: SHOP_NO,
+            shop_index: pick.index,
+            qty: pick.quantity,
+        },
+        Side::Bag if quote(pick, snap).is_some() => AgentCommand::ShopSellConfirm,
+        Side::Bag => AgentCommand::ShopSellReq {
+            qty: pick.quantity,
+            item_no: pick.item_no,
+            item_index: pick.index,
+        },
+    }
+}
+
+/// What the player reads after the guild shop answered.
+fn trade_note(guild: &GuildShop) -> String {
+    let trade = guild.last_trade;
+    let verb = if trade.sale { "sold" } else { "bought" };
+    match (trade.item_no, trade.quantity) {
+        (0, _) if trade.sale => "The shop does not buy that now.".to_string(),
+        (0, _) => "The shop did not sell that. Look at your gil and at your bag.".to_string(),
+        (item_no, Some(quantity)) => {
+            format!("You {verb} {quantity} {}.", item_name(item_no))
+        }
+        (item_no, None) => format!(
+            "The shop took only a part of your stack of {}.",
+            item_name(item_no)
+        ),
     }
 }
 
@@ -370,13 +476,6 @@ fn quote<'a>(pick: &Pick, snap: &'a SceneSnapshot) -> Option<&'a ShopSale> {
     snap.shop.as_ref()?.pending_sale.as_ref().filter(|sale| {
         pick.side == Side::Bag && sale.item_index == pick.index && sale.item_no == pick.item_no
     })
-}
-
-fn unit_price(pick: &Pick, snap: &SceneSnapshot) -> Option<u32> {
-    rows(Side::Stock, snap)
-        .iter()
-        .find(|row| row.index == pick.index && row.item_no == pick.item_no)
-        .map(|row| row.price)
 }
 
 fn last_scroll(count: usize) -> usize {
@@ -431,10 +530,14 @@ pub fn shop_input_system(
     if zone.is_some() {
         *last_zone = zone;
     }
-    let (Some(vendor_id), Some(cmd_tx)) = (
-        scene.snapshot.shop.as_ref().map(|shop| shop.vendor_id),
-        cmd_tx,
-    ) else {
+    let guild = scene.snapshot.guild_shop.as_ref();
+    let vendor_id = guild
+        .map(|shop| shop.vendor_id)
+        .or_else(|| scene.snapshot.shop.as_ref().map(|shop| shop.vendor_id));
+    let answer = guild
+        .filter(|shop| shop.trades != ui.trades)
+        .map(|shop| (shop.trades, trade_note(shop)));
+    let (Some(vendor_id), Some(cmd_tx)) = (vendor_id, cmd_tx) else {
         if *ui != ShopUi::default() {
             *ui = ShopUi::default();
         }
@@ -450,12 +553,14 @@ pub fn shop_input_system(
         close = true;
     }
 
+    if let Some((trades, note)) = answer {
+        ui.trades = trades;
+        ui.note = Some(note);
+    }
+
     // The pick goes when its item goes, and its quantity stays in the limits.
     if let Some(pick) = ui.pick {
-        let present = rows(pick.side, &scene.snapshot)
-            .iter()
-            .any(|row| row.index == pick.index && row.item_no == pick.item_no);
-        if present {
+        if picked_row(&pick, &scene.snapshot).is_some() {
             let limit = quantity_limit(&pick, &scene.snapshot);
             if pick.quantity > limit {
                 ui.pick = Some(Pick {
@@ -492,30 +597,19 @@ pub fn shop_input_system(
         let list = rows(*side, &scene.snapshot);
         if let Some(item) = list.get(ui.scroll[side.slot()] + row) {
             drop_quote(&mut scene, &cmd_tx);
-            let quantity = match side {
-                Side::Stock => 1,
-                Side::Bag => item.quantity.max(1),
-            };
-            ui.pick = Some(Pick {
+            let mut pick = Pick {
                 side: *side,
                 index: item.index,
                 item_no: item.item_no,
-                quantity,
-            });
-            if right {
-                let command = match side {
-                    Side::Stock => AgentCommand::ShopBuy {
-                        shop_no: SHOP_NO,
-                        shop_index: item.index,
-                        qty: 1,
-                    },
-                    Side::Bag => AgentCommand::ShopSellReq {
-                        qty: quantity,
-                        item_no: item.item_no,
-                        item_index: item.index,
-                    },
-                };
-                let _ = cmd_tx.0.try_send(command);
+                quantity: 1,
+            };
+            if *side == Side::Bag {
+                pick.quantity = quantity_limit(&pick, &scene.snapshot);
+            }
+            ui.pick = Some(pick);
+            ui.note = None;
+            if right && foot_line(&pick, &scene.snapshot).2.is_none() {
+                let _ = cmd_tx.0.try_send(command(&pick, &scene.snapshot));
             }
         }
     } else if let (Some(kind), true) = (button_under, left) {
@@ -523,6 +617,7 @@ pub fn shop_input_system(
             (ShopButton::Close, _) => close = true,
             (ShopButton::Less(step), Some(pick)) | (ShopButton::More(step), Some(pick)) => {
                 drop_quote(&mut scene, &cmd_tx);
+                ui.note = None;
                 let limit = quantity_limit(&pick, &scene.snapshot);
                 let quantity = if matches!(kind, ShopButton::More(_)) {
                     pick.quantity.saturating_add(step).min(limit)
@@ -532,27 +627,16 @@ pub fn shop_input_system(
                 ui.pick = Some(Pick { quantity, ..pick });
             }
             (ShopButton::Primary, Some(pick)) => {
-                let command = match pick.side {
-                    Side::Stock => AgentCommand::ShopBuy {
-                        shop_no: SHOP_NO,
-                        shop_index: pick.index,
-                        qty: pick.quantity,
-                    },
-                    Side::Bag if quote(&pick, &scene.snapshot).is_some() => {
-                        ui.pick = None;
-                        AgentCommand::ShopSellConfirm
-                    }
-                    Side::Bag => AgentCommand::ShopSellReq {
-                        qty: pick.quantity,
-                        item_no: pick.item_no,
-                        item_index: pick.index,
-                    },
-                };
-                let _ = cmd_tx.0.try_send(command);
+                let _ = cmd_tx.0.try_send(command(&pick, &scene.snapshot));
+                if quote(&pick, &scene.snapshot).is_some() {
+                    ui.pick = None;
+                }
+                ui.note = None;
             }
             (ShopButton::Cancel, Some(_)) => {
                 drop_quote(&mut scene, &cmd_tx);
                 ui.pick = None;
+                ui.note = None;
             }
             _ => {}
         }
@@ -568,21 +652,40 @@ pub fn shop_input_system(
     }
 }
 
-/// The line of the foot, the label of the main button, and whether the player has the gil.
-fn foot_line(pick: &Pick, snap: &SceneSnapshot) -> (String, &'static str, bool) {
+/// The line of the foot, the label of the main button, and the reason why the trade cannot be.
+fn foot_line(pick: &Pick, snap: &SceneSnapshot) -> (String, &'static str, Option<&'static str>) {
     let name = item_name(pick.item_no);
+    let row = picked_row(pick, snap);
+    let total = row.map_or(0, |row| row.price.saturating_mul(pick.quantity));
     match pick.side {
         Side::Stock => {
-            let total = unit_price(pick, snap)
-                .unwrap_or(0)
-                .saturating_mul(pick.quantity);
-            let enough = total <= current_gil(snap);
+            let sold_out = snap.guild_shop.is_some() && row.is_none_or(|row| row.quantity == 0);
+            let problem = if sold_out {
+                Some(SOLD_OUT)
+            } else if total > current_gil(snap) {
+                Some(NO_GIL)
+            } else {
+                None
+            };
             let line = format!(
                 "Buy {} {name} for {} gil",
                 pick.quantity,
                 group_digits(total)
             );
-            (line, "Buy", enough)
+            (line, "Buy", problem)
+        }
+        Side::Bag if snap.guild_shop.is_some() => {
+            let full = snap
+                .guild_shop
+                .as_ref()
+                .and_then(|guild| wanted_item(guild, pick.item_no))
+                .is_none_or(|item| room(item) == 0);
+            let line = format!(
+                "Sell {} {name} for {} gil",
+                pick.quantity,
+                group_digits(total)
+            );
+            (line, "Sell", full.then_some(SHOP_FULL))
         }
         Side::Bag => match quote(pick, snap) {
             Some(sale) => (
@@ -592,9 +695,9 @@ fn foot_line(pick: &Pick, snap: &SceneSnapshot) -> (String, &'static str, bool) 
                     group_digits(sale.total_gil())
                 ),
                 "Sell",
-                true,
+                None,
             ),
-            None => (format!("Sell {} {name}", pick.quantity), "Get price", true),
+            None => (format!("Sell {} {name}", pick.quantity), "Get price", None),
         },
     }
 }
@@ -637,11 +740,12 @@ pub fn update_shop(
         Query<(&RowIcon, &mut ImageNode, &mut Node)>,
     )>,
     mut texts: ParamSet<(
-        Query<&mut Text, With<ShopGil>>,
+        Query<(&mut Text, Has<ShopTitle>), Or<(With<ShopGil>, With<ShopTitle>)>>,
         Query<(&mut Text, &mut TextColor), With<ShopFoot>>,
         Query<(&RowName, &mut Text)>,
         Query<(&RowPrice, &mut Text)>,
         Query<(&ShopButton, &mut Text)>,
+        Query<(&PaneHeading, &mut Text)>,
     )>,
     mut fills: ParamSet<(
         Query<(Entity, &RowNode, &mut BackgroundColor)>,
@@ -649,7 +753,8 @@ pub fn update_shop(
     )>,
 ) {
     let snap = &scene.snapshot;
-    let open = snap.shop.is_some() && !ui.dismissed;
+    let guild = snap.guild_shop.is_some();
+    let open = (guild || snap.shop.is_some()) && !ui.dismissed;
     if let Ok(mut window) = nodes.p0().single_mut() {
         set_display(&mut window, shown(open));
     }
@@ -660,15 +765,25 @@ pub fn update_shop(
     let item_at = |side: Side, row: usize| lists[side.slot()].get(ui.scroll[side.slot()] + row);
     let gil = current_gil(snap);
 
-    if let Ok(mut text) = texts.p0().single_mut() {
-        set_text(&mut text, format!("Your gil: {}", group_digits(gil)));
+    for (mut text, title) in &mut texts.p0() {
+        let value = match (title, guild) {
+            (true, true) => "Guild shop".to_string(),
+            (true, false) => "Shop".to_string(),
+            (false, _) => format!("Your gil: {}", group_digits(gil)),
+        };
+        set_text(&mut text, value);
+    }
+    for (heading, mut text) in &mut texts.p5() {
+        set_text(&mut text, heading.0.heading(guild).to_string());
     }
     let foot = ui.pick.as_ref().map(|pick| foot_line(pick, snap));
     if let Ok((mut text, mut colour)) = texts.p1().single_mut() {
-        let (line, wanted) = match &foot {
-            Some((line, _, true)) => (line.clone(), palette::TEXT),
-            Some((line, _, false)) => (format!("{line} - you do not have the gil"), TOO_DEAR),
-            None => (FOOT_HINT.to_string(), palette::MUTED),
+        let (line, wanted) = match (&ui.note, &foot) {
+            (Some(note), _) => (note.clone(), palette::NOTICE),
+            (None, Some((line, _, None))) => (line.clone(), palette::TEXT),
+            (None, Some((line, _, Some(problem)))) => (format!("{line} - {problem}"), TOO_DEAR),
+            (None, None) if guild => (GUILD_FOOT_HINT.to_string(), palette::MUTED),
+            (None, None) => (FOOT_HINT.to_string(), palette::MUTED),
         };
         set_text(&mut text, line);
         set_colour(&mut colour.0, wanted);
@@ -710,7 +825,11 @@ pub fn update_shop(
     }
     for (price, mut text) in &mut texts.p3() {
         let value = match item_at(price.0, price.1) {
-            Some(item) if price.0 == Side::Stock => group_digits(item.price),
+            Some(item) if guild && price.0 == Side::Stock => {
+                let price = group_digits(item.price);
+                format!("{} left{price:>PRICE_COLUMN$}", item.quantity)
+            }
+            Some(item) if guild || price.0 == Side::Stock => group_digits(item.price),
             _ => String::new(),
         };
         set_text(&mut text, value);
@@ -771,10 +890,47 @@ mod tests {
             item_no: 4112,
             quantity: 5,
         };
-        let (line, label, enough) = foot_line(&pick, &snap);
+        let (line, label, problem) = foot_line(&pick, &snap);
         assert!(line.contains("600 gil"), "{line}");
         assert_eq!(label, "Buy");
-        assert!(!enough, "the snapshot has no gil");
+        assert_eq!(problem, Some(NO_GIL), "the snapshot has no gil");
+    }
+
+    #[test]
+    fn a_guild_shop_sells_no_more_than_its_stock_and_a_stack() {
+        const IRON_ORE: u16 = 643;
+        let item = |count| GuildItem {
+            item_no: IRON_ORE,
+            count,
+            max: 240,
+            price: 675,
+        };
+        let snap = |count| SceneSnapshot {
+            guild_shop: Some(GuildShop {
+                stock: vec![item(count)],
+                ..default()
+            }),
+            ..default()
+        };
+        let pick = Pick {
+            side: Side::Stock,
+            index: 0,
+            item_no: IRON_ORE,
+            quantity: 3,
+        };
+        assert_eq!(
+            quantity_limit(&pick, &snap(200)),
+            u32::from(stack_size(IRON_ORE))
+        );
+        assert_eq!(quantity_limit(&pick, &snap(5)), 5);
+        assert_eq!(foot_line(&pick, &snap(0)).2, Some(SOLD_OUT));
+        assert!(matches!(
+            command(&pick, &snap(200)),
+            AgentCommand::GuildBuy {
+                item_no: IRON_ORE,
+                quantity: 3
+            }
+        ));
     }
 
     #[test]

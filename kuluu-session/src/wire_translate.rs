@@ -33,6 +33,7 @@ pub fn state_to_snapshot(s: &SessionState) -> wire::SceneSnapshot {
         dialog: s.dialog.as_ref().map(dialog_to_wire),
 
         shop: s.shop.as_ref().map(shop_to_wire),
+        guild_shop: s.guild_shop.clone(),
 
         delivery_box: delivery_box_to_wire(&s.delivery_box),
         treasure_pool: s

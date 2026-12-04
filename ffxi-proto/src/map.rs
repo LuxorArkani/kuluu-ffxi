@@ -69,6 +69,14 @@ pub mod c2s {
     // (0x085_shop_sell_set.cpp requiresPriorPacket) and SellFlag must equal 1 (mustEqual).
     pub const SHOP_SELL_SET: u16 = 0x085;
 
+    // GP_CLI_COMMAND_GUILD_*, vendor/server/src/map/enums/packet_c2s.h. The two lists have
+    // no body. A purchase and a sale have ItemNo u16, PropertyItemIndex u8 and ItemNum u8
+    // (vendor/server/src/map/packets/c2s/0x0aa_guild_buy.h, 0x0ac_guild_sell.h).
+    pub const GUILD_BUY: u16 = 0x0AA;
+    pub const GUILD_BUYLIST: u16 = 0x0AB;
+    pub const GUILD_SELL: u16 = 0x0AC;
+    pub const GUILD_SELLLIST: u16 = 0x0AD;
+
     // GP_CLI_COMMAND_FISHING_2, vendor/server/src/map/enums/packet_c2s.h. The current
     // mini-game uses 0x110; 0x066 (GP_CLI_COMMAND_FISHING) is the pre-overhaul system,
     // aliased to the same struct server-side.
@@ -552,6 +560,13 @@ pub mod s2c {
     pub const SHOP_SELL: u16 = 0x03D;
 
     pub const SHOP_OPEN: u16 = 0x03E;
+
+    // GP_SERV_COMMAND_GUILD_*, vendor/server/src/map/enums/packet_s2c.h.
+    pub const GUILD_BUY: u16 = 0x082;
+    pub const GUILD_BUYLIST: u16 = 0x083;
+    pub const GUILD_SELL: u16 = 0x084;
+    pub const GUILD_SELLLIST: u16 = 0x085;
+    pub const GUILD_OPEN: u16 = 0x086;
 
     // GP_SERV_COMMAND_PBX_RESULT, vendor/server/src/map/packets/s2c/0x04b_pbx_result.h.
     // Delivery box reply; short (0x14) or full (0x58, with item payload) form.
