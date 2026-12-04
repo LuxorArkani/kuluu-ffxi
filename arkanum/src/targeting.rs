@@ -59,7 +59,7 @@ pub fn distance(a: kuluu_snapshot::Vec3, b: kuluu_snapshot::Vec3) -> f32 {
     (dx * dx + dy * dy + dz * dz).sqrt()
 }
 
-fn engaged(snap: &SceneSnapshot) -> Option<u32> {
+pub fn engaged(snap: &SceneSnapshot) -> Option<u32> {
     match snap.current_goal {
         Some(ReactorGoal::Engaged { target_id, .. })
         | Some(ReactorGoal::Engaging { target_id, .. }) => Some(target_id),
@@ -172,7 +172,8 @@ pub fn click_system(
 }
 
 /// The entities that Tab goes through, from the nearest. The list has the enemies in front. When
-/// there is no enemy in front, it has the NPCs and the players in front.
+/// there is no enemy in front, it has the NPCs, the doors and the players in
+/// front.
 fn tab_candidates(snap: &SceneSnapshot, forward: (f32, f32)) -> Vec<u32> {
     let self_pos = snap.self_pos.pos;
     let in_front = |e: &&Entity| {
@@ -198,7 +199,7 @@ fn tab_candidates(snap: &SceneSnapshot, forward: (f32, f32)) -> Vec<u32> {
     if !enemies.is_empty() {
         return enemies;
     }
-    nearest_first(&[EntityKind::Npc, EntityKind::Pc])
+    nearest_first(&[EntityKind::Npc, EntityKind::Pc, EntityKind::Other])
 }
 
 /// The entity after the current one in the list, or before it. The list starts again at its end.

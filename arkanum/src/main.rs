@@ -14,6 +14,7 @@ mod control;
 mod defeat;
 mod dialogue;
 mod frames;
+mod interact;
 mod login;
 mod loot;
 mod map;
@@ -231,6 +232,7 @@ fn main() -> Result<()> {
             book::spawn_book,
             sheet::spawn_sheet,
             companions::spawn_companions,
+            interact::spawn_prompt,
         ),
     );
     app.add_systems(
@@ -294,6 +296,14 @@ fn main() -> Result<()> {
             .chain()
             .run_if(in_world)
             .after(chat::chat_input_system)
+            .before(targeting::click_system),
+    );
+    app.add_systems(
+        Update,
+        (interact::prompt_input_system, interact::update_prompt)
+            .chain()
+            .run_if(in_world)
+            .after(dialogue::dialogue_input_system)
             .before(targeting::click_system),
     );
     app.add_systems(

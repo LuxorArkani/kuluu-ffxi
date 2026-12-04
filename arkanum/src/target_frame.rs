@@ -165,6 +165,17 @@ fn kind_label(entity: &Entity, is_self: bool) -> &'static str {
     }
 }
 
+/// The health of an object, a door or a person in a town is always full and tells nothing.
+fn health(entity: &Entity) -> Option<u8> {
+    let fights = matches!(
+        entity.kind,
+        EntityKind::Mob | EntityKind::Pc | EntityKind::Pet
+    );
+    entity
+        .hp_pct
+        .filter(|percent| fights || f32::from(*percent) < PERCENT_FULL)
+}
+
 fn name_colour(kind: EntityKind) -> Color {
     match kind {
         EntityKind::Mob => palette::ENEMY,
@@ -249,14 +260,14 @@ pub fn update_target_frame(
     if let Ok(mut row) = health_row.single_mut() {
         set_display(
             &mut row,
-            if entity.hp_pct.is_some() {
+            if health(entity).is_some() {
                 Display::Flex
             } else {
                 Display::None
             },
         );
     }
-    if let Some(percent) = entity.hp_pct {
+    if let Some(percent) = health(entity) {
         if let Ok(mut fill) = health_fill.single_mut() {
             let width = Val::Percent(f32::from(percent).min(PERCENT_FULL));
             if fill.width != width {
