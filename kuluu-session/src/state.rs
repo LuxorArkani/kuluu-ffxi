@@ -2715,10 +2715,12 @@ impl SessionState {
                     CompanionUpdate::Rules {
                         char_id,
                         stance,
+                        role,
                         rules,
                     } => {
                         let entry = self.companion_rules(*char_id);
                         entry.stance = *stance;
+                        entry.role = *role;
                         entry.rules.clone_from(rules);
                     }
                     CompanionUpdate::Actions {

@@ -794,24 +794,38 @@ pub struct CompanionSheet {
     pub bags: Vec<CompanionBag>,
 }
 
-/// Enhanced (Arkanum companions): one rule of a character that no client controls. The numbers
-/// of the target, the condition and the kind of the action are those of the rules of the trusts
-/// of the server.
+/// Enhanced (Arkanum companions): one condition of a rule.
 #[derive(Debug, Clone, Copy, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CompanionCondition {
+    /// "or" joins the condition to the one before it. Without it, "and" joins them. A group of
+    /// conditions that "or" joins is true when one of them is true.
+    pub or: bool,
+    /// The condition must be false.
+    pub not: bool,
+    /// The character that the condition looks at.
+    pub subject: u8,
+    pub kind: u8,
+    /// The least number of party members or of enemies, for a condition that counts them.
+    pub amount: u8,
+    /// A percentage, an amount of TP, a status, a party role, or the type of an enemy.
+    pub value: u16,
+}
+
+/// Enhanced (Arkanum companions): one rule of a character that no client controls. The numbers
+/// are those of `modules/arkanum/companion_rules.h` in the server tree.
+#[derive(Debug, Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CompanionRule {
     pub slot: u8,
     pub enabled: bool,
     pub target: u8,
-    pub condition: u8,
-    /// The value of the condition: a percentage, an amount of TP, or a status.
-    pub value: u16,
+    pub conditions: Vec<CompanionCondition>,
     pub action_kind: u8,
     /// The spell, the ability or the weapon skill.
     pub action: u16,
     /// The seconds before the character does the rule again.
     pub wait: u16,
     /// 0 is the action itself. 1 is the best spell that the character can cast of the family of
-    /// the action.
+    /// the action. 2 is the spell that removes a bad status of the target.
     #[serde(default)]
     pub select: u8,
 }
@@ -821,7 +835,8 @@ pub struct CompanionRule {
 pub struct CompanionAction {
     pub kind: u8,
     pub id: u16,
-    /// 0 is the action itself. 1 is the best spell of the family of the action.
+    /// 0 is the action itself. 1 is the best spell of the family of the action. 2 is the spell
+    /// that removes a bad status of the target.
     #[serde(default)]
     pub select: u8,
 }
@@ -834,6 +849,9 @@ pub struct CompanionRules {
     /// its partner, 1 it stays back and does only its rules, 2 it does nothing.
     #[serde(default)]
     pub stance: u8,
+    /// The party role that the player chose for the character. 0 is the role of its job.
+    #[serde(default)]
+    pub role: u8,
     pub rules: Vec<CompanionRule>,
     /// The actions that the character can do. The server knows them only of a character that is
     /// in the world.

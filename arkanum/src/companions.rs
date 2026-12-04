@@ -138,9 +138,9 @@ pub enum Pane {
     Rules,
 }
 
-/// The part of the window with the sheet, the equipment and the bags.
+/// A part of the window that shows only with the sheet, the equipment and the bags.
 #[derive(Component)]
-pub struct CharacterPane;
+pub struct CharacterPart;
 
 #[derive(Component)]
 pub struct CompanionsWindow;
@@ -642,7 +642,7 @@ pub fn spawn_companions(mut commands: Commands) {
                 .with_children(|row| {
                     spawn_roster(row);
                     row.spawn((
-                        CharacterPane,
+                        CharacterPart,
                         Node {
                             column_gap: Val::Px(COLUMN_GAP_PX),
                             align_items: AlignItems::FlexStart,
@@ -659,6 +659,7 @@ pub fn spawn_companions(mut commands: Commands) {
                 });
             window
                 .spawn((
+                    CharacterPart,
                     Node {
                         flex_direction: FlexDirection::Column,
                         height: Val::Px(DETAIL_HEIGHT_PX),

@@ -23,6 +23,7 @@ mod movement;
 mod orders;
 mod party;
 mod portrait;
+mod rule_text;
 mod rules;
 mod sheet;
 mod shop;

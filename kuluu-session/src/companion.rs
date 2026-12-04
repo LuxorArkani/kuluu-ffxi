@@ -9,8 +9,8 @@
 //! here are in the body of the packet, which starts after the 4 bytes of the header.
 
 use kuluu_snapshot::{
-    CompanionAction, CompanionBag, CompanionEntry, CompanionItem, CompanionRule, CompanionSheet,
-    WorldSetting, WorldSettingKind,
+    CompanionAction, CompanionBag, CompanionCondition, CompanionEntry, CompanionItem,
+    CompanionRule, CompanionSheet, WorldSetting, WorldSettingKind,
 };
 use serde::{Deserialize, Serialize};
 
@@ -23,7 +23,6 @@ const COUNT_OFFSET: usize = 1;
 const KIND_ROSTER: u8 = 1;
 const KIND_SHEET: u8 = 2;
 const KIND_BAG: u8 = 3;
-const KIND_RULES: u8 = 4;
 const KIND_ACTIONS: u8 = 5;
 const KIND_CONTROL: u8 = 6;
 const KIND_GIVEN: u8 = 7;
@@ -31,6 +30,7 @@ const KIND_ORDERED: u8 = 8;
 const KIND_LOOTED: u8 = 9;
 const KIND_CALLED: u8 = 10;
 const KIND_SETTING: u8 = 11;
+const KIND_RULES: u8 = 12;
 
 const SETTING_INDEX_OFFSET: usize = 2;
 const SETTING_KIND_OFFSET: usize = 3;
@@ -100,9 +100,14 @@ const BAG_FIRST_ENTRY: usize = 12;
 const BAG_ENTRY_SIZE: usize = 6;
 
 const RULES_STANCE_OFFSET: usize = 2;
+const RULES_ROLE_OFFSET: usize = 3;
 const RULES_ID_OFFSET: usize = 4;
 const RULES_FIRST_ENTRY: usize = 8;
-const RULES_ENTRY_SIZE: usize = 12;
+/// The size of a rule without its conditions, which come after it.
+const RULE_SIZE: usize = 10;
+const CONDITION_SIZE: usize = 6;
+const CONDITION_FLAG_OR: u8 = 0x01;
+const CONDITION_FLAG_NOT: u8 = 0x02;
 
 const ACTIONS_ID_OFFSET: usize = 4;
 const ACTIONS_PART_OFFSET: usize = 8;
@@ -152,6 +157,10 @@ pub enum CompanionRequest {
     SetRule { char_id: u32, rule: CompanionRule },
     /// Remove one rule of one character of the account.
     RemoveRule { char_id: u32, slot: u8 },
+    /// Replace all the rules of one character in the world with the rules for its jobs.
+    StarterRules { char_id: u32 },
+    /// The party role of one character of the account. 0 is the role of its job.
+    Role { char_id: u32, role: u8 },
     /// Move one item to the main bag of one more character of the team. Quantity 0 is all of
     /// the items in the slot.
     Give {
@@ -179,6 +188,47 @@ pub enum CompanionRequest {
     SetSetting { name: String, value: Option<i32> },
 }
 
+fn condition_flags(condition: &CompanionCondition) -> u8 {
+    let mut flags = 0;
+    if condition.or {
+        flags |= CONDITION_FLAG_OR;
+    }
+    if condition.not {
+        flags |= CONDITION_FLAG_NOT;
+    }
+    flags
+}
+
+/// The rule that starts at this place in the body, and the place after it.
+fn decode_rule(body: &[u8], at: usize) -> Option<(CompanionRule, usize)> {
+    let entry = body.get(at..at + RULE_SIZE)?;
+    let first = at + RULE_SIZE;
+    let end = first + usize::from(entry[9]) * CONDITION_SIZE;
+    let conditions = body
+        .get(first..end)?
+        .chunks_exact(CONDITION_SIZE)
+        .map(|part| CompanionCondition {
+            or: part[0] & CONDITION_FLAG_OR != 0,
+            not: part[0] & CONDITION_FLAG_NOT != 0,
+            subject: part[1],
+            kind: part[2],
+            amount: part[3],
+            value: u16::from_le_bytes([part[4], part[5]]),
+        })
+        .collect();
+    let rule = CompanionRule {
+        slot: entry[0],
+        enabled: entry[1] != 0,
+        target: entry[2],
+        conditions,
+        action_kind: entry[3],
+        action: u16_at(entry, 4)?,
+        wait: u16_at(entry, 6)?,
+        select: entry[8],
+    };
+    Some((rule, end))
+}
+
 impl CompanionRequest {
     /// The line that the server module reads.
     pub fn line(&self) -> String {
@@ -188,22 +238,33 @@ impl CompanionRequest {
             CompanionRequest::Summon { char_id } => format!("!!summon {char_id}"),
             CompanionRequest::Dismiss { char_id } => format!("!!dismiss {char_id}"),
             CompanionRequest::Stance { char_id, stance } => format!("!!stance {char_id} {stance}"),
-            CompanionRequest::Rules { char_id } => format!("!!gambits {char_id}"),
-            CompanionRequest::SetRule { char_id, rule } => format!(
-                "!!gambit {char_id} {} {} {} {} {} {} {} {} {}",
-                rule.slot,
-                u8::from(rule.enabled),
-                rule.target,
-                rule.condition,
-                rule.value,
-                rule.action_kind,
-                rule.action,
-                rule.wait,
-                rule.select
-            ),
-            CompanionRequest::RemoveRule { char_id, slot } => {
-                format!("!!gambitdel {char_id} {slot}")
+            CompanionRequest::Rules { char_id } => format!("!!rules {char_id}"),
+            CompanionRequest::SetRule { char_id, rule } => {
+                let mut line = format!(
+                    "!!rule {char_id} {} {} {} {} {} {} {}",
+                    rule.slot,
+                    u8::from(rule.enabled),
+                    rule.target,
+                    rule.action_kind,
+                    rule.action,
+                    rule.wait,
+                    rule.select
+                );
+                for condition in &rule.conditions {
+                    line.push_str(&format!(
+                        " {} {} {} {} {}",
+                        condition_flags(condition),
+                        condition.subject,
+                        condition.kind,
+                        condition.amount,
+                        condition.value
+                    ));
+                }
+                line
             }
+            CompanionRequest::RemoveRule { char_id, slot } => format!("!!ruledel {char_id} {slot}"),
+            CompanionRequest::StarterRules { char_id } => format!("!!starter {char_id}"),
+            CompanionRequest::Role { char_id, role } => format!("!!role {char_id} {role}"),
             CompanionRequest::Give {
                 from,
                 container,
@@ -248,6 +309,7 @@ pub enum CompanionUpdate {
     Rules {
         char_id: u32,
         stance: u8,
+        role: u8,
         rules: Vec<CompanionRule>,
     },
     /// The list of the actions comes in parts. Part 0 starts the list again.
@@ -450,24 +512,16 @@ pub fn decode(body: &[u8]) -> Option<CompanionUpdate> {
         }
         KIND_RULES => {
             let mut rules = Vec::with_capacity(count);
-            for index in 0..count {
-                let at = RULES_FIRST_ENTRY + index * RULES_ENTRY_SIZE;
-                let entry = body.get(at..at + RULES_ENTRY_SIZE)?;
-                rules.push(CompanionRule {
-                    slot: entry[0],
-                    enabled: entry[1] != 0,
-                    target: entry[2],
-                    condition: entry[3],
-                    value: u16_at(entry, 4)?,
-                    action_kind: entry[6],
-                    action: u16_at(entry, 8)?,
-                    wait: u16_at(entry, 10)?,
-                    select: entry[7],
-                });
+            let mut at = RULES_FIRST_ENTRY;
+            for _ in 0..count {
+                let (rule, end) = decode_rule(body, at)?;
+                rules.push(rule);
+                at = end;
             }
             Some(CompanionUpdate::Rules {
                 char_id: u32_at(body, RULES_ID_OFFSET)?,
                 stance: *body.get(RULES_STANCE_OFFSET)?,
+                role: *body.get(RULES_ROLE_OFFSET)?,
                 rules,
             })
         }
@@ -571,21 +625,14 @@ mod tests {
             .line(),
             "!!stance 5 1"
         );
-        assert_eq!(CompanionRequest::Rules { char_id: 2 }.line(), "!!gambits 2");
-        let rule = CompanionRule {
-            slot: 3,
-            enabled: true,
-            target: 1,
-            condition: 1,
-            value: 50,
-            action_kind: 2,
-            action: 1,
-            wait: 10,
-            select: 1,
-        };
+        assert_eq!(CompanionRequest::Rules { char_id: 2 }.line(), "!!rules 2");
         assert_eq!(
-            CompanionRequest::SetRule { char_id: 2, rule }.line(),
-            "!!gambit 2 3 1 1 1 50 2 1 10 1"
+            CompanionRequest::SetRule {
+                char_id: 2,
+                rule: haste_rule()
+            }
+            .line(),
+            "!!rule 2 3 1 1 2 57 10 1 0 0 70 0 0 0 0 69 0 2 1 3 69 0 1 2 1 1 3 500"
         );
         assert_eq!(
             CompanionRequest::RemoveRule {
@@ -593,42 +640,119 @@ mod tests {
                 slot: 3
             }
             .line(),
-            "!!gambitdel 2 3"
+            "!!ruledel 2 3"
         );
+        assert_eq!(
+            CompanionRequest::StarterRules { char_id: 2 }.line(),
+            "!!starter 2"
+        );
+        assert_eq!(
+            CompanionRequest::Role {
+                char_id: 2,
+                role: 1
+            }
+            .line(),
+            "!!role 2 1"
+        );
+    }
+
+    fn haste_rule() -> CompanionRule {
+        CompanionRule {
+            slot: 3,
+            enabled: true,
+            target: 1,
+            conditions: vec![
+                CompanionCondition {
+                    kind: 70,
+                    ..Default::default()
+                },
+                CompanionCondition {
+                    kind: 69,
+                    value: 2,
+                    ..Default::default()
+                },
+                CompanionCondition {
+                    or: true,
+                    subject: 3,
+                    kind: 69,
+                    value: 1,
+                    ..Default::default()
+                },
+                CompanionCondition {
+                    not: true,
+                    subject: 1,
+                    kind: 1,
+                    amount: 3,
+                    value: 500,
+                    ..Default::default()
+                },
+            ],
+            action_kind: 2,
+            action: 57,
+            wait: 10,
+            select: 1,
+        }
+    }
+
+    #[test]
+    fn the_longest_rule_fits_in_a_line_of_the_chat() {
+        const CHAT_LINE_MAX: usize = 127;
+        let condition = CompanionCondition {
+            or: true,
+            not: true,
+            subject: 4,
+            kind: 74,
+            amount: 18,
+            value: 3000,
+        };
+        let rule = CompanionRule {
+            slot: 11,
+            enabled: true,
+            target: 10,
+            conditions: vec![condition; 4],
+            action_kind: 4,
+            action: 1023,
+            wait: 300,
+            select: 2,
+        };
+        let line = CompanionRequest::SetRule {
+            char_id: 16_777_215,
+            rule,
+        }
+        .line();
+        assert!(line.len() <= CHAT_LINE_MAX, "{} characters", line.len());
     }
 
     #[test]
     fn the_rules_and_the_actions_of_a_character_decode() {
-        let mut body = vec![0u8; RULES_FIRST_ENTRY + RULES_ENTRY_SIZE];
-        body[KIND_OFFSET] = KIND_RULES;
-        body[COUNT_OFFSET] = 1;
-        body[RULES_ID_OFFSET..RULES_ID_OFFSET + 4].copy_from_slice(&2u32.to_le_bytes());
-        let at = RULES_FIRST_ENTRY;
-        body[at..at + 4].copy_from_slice(&[3, 1, 1, 1]);
-        body[at + 4..at + 6].copy_from_slice(&50u16.to_le_bytes());
-        body[at + 6] = 2;
-        body[at + 7] = 1;
-        body[RULES_STANCE_OFFSET] = 2;
-        body[at + 8..at + 10].copy_from_slice(&1u16.to_le_bytes());
-        body[at + 10..at + 12].copy_from_slice(&10u16.to_le_bytes());
+        let mut body = vec![KIND_RULES, 2, 2, 4];
+        body.extend_from_slice(&2u32.to_le_bytes());
+        body.extend_from_slice(&[0, 0, 2, 4, 35, 0, 0, 0, 0, 0]);
+        body.extend_from_slice(&[3, 1, 1, 2, 57, 0, 10, 0, 1, 4]);
+        body.extend_from_slice(&[0, 0, 70, 0, 0, 0]);
+        body.extend_from_slice(&[0, 0, 69, 0, 2, 0]);
+        body.extend_from_slice(&[1, 3, 69, 0, 1, 0]);
+        body.extend_from_slice(&[2, 1, 1, 3]);
+        body.extend_from_slice(&500u16.to_le_bytes());
         assert_eq!(
             decode(&body),
             Some(CompanionUpdate::Rules {
                 char_id: 2,
                 stance: 2,
-                rules: vec![CompanionRule {
-                    slot: 3,
-                    enabled: true,
-                    target: 1,
-                    condition: 1,
-                    value: 50,
-                    action_kind: 2,
-                    action: 1,
-                    wait: 10,
-                    select: 1,
-                }],
+                role: 4,
+                rules: vec![
+                    CompanionRule {
+                        target: 2,
+                        action_kind: 4,
+                        action: 35,
+                        ..Default::default()
+                    },
+                    haste_rule(),
+                ],
             })
         );
+        body.pop();
+        assert_eq!(decode(&body), None);
 
         let mut body = vec![0u8; ACTIONS_FIRST_ENTRY + ACTIONS_ENTRY_SIZE];
         body[KIND_OFFSET] = KIND_ACTIONS;
