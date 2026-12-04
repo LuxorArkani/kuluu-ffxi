@@ -1923,6 +1923,22 @@ fn a_seed_below_the_world_comes_up_to_the_floor() {
     assert!(z.abs() < 1e-3, "still at wire z {z:.2}");
 }
 
+/// A seed in a column with no floor goes to the floor beside it.
+#[test]
+fn a_seed_with_no_floor_goes_to_the_floor_beside_it() {
+    let t = walk(
+        &hole(2.0, 1.5, None),
+        &ObstacleSet::default(),
+        (2.0, 0.0, 1.0),
+        (0.0, 0.0),
+        0.5,
+        60.0,
+        RUN,
+    );
+    let (_, _, z) = t.last().unwrap().0;
+    assert!(z.abs() < 1e-3, "still at wire z {z:.2}");
+}
+
 /// A bank that is too steep to stand on is not a way up: the walk stays at
 /// the height of its last footing.
 #[test]

@@ -259,7 +259,8 @@ fn void_below(geom: &MzbCollisionGeometry, xz: Vec2, feet_y: f32) -> bool {
 
 /// Where a body that falls above nothing goes: its last footing after
 /// `VOID_FALL_MAX`, or the nearest floor of its column when it never had one
-/// (a bad seed from the server).
+/// (a bad seed from the server). A seed in a cliff has no floor in its column,
+/// so it goes to the floor beside the cliff.
 fn void_recovery(
     geom: &MzbCollisionGeometry,
     footing: Option<Vec3>,
@@ -273,8 +274,23 @@ fn void_recovery(
         Some(f) => (f.y - feet_y > VOID_FALL_MAX).then_some(f),
         None => geom
             .ground_nearest(xz, feet_y)
-            .map(|y| Vec3::new(xz.x, y, xz.y)),
+            .map(|y| Vec3::new(xz.x, y, xz.y))
+            .or_else(|| floor_beside(geom, xz, feet_y)),
     }
+}
+
+/// The floor nearest to the feet on the smallest ring around `xz` that has one.
+fn floor_beside(geom: &MzbCollisionGeometry, xz: Vec2, feet_y: f32) -> Option<Vec3> {
+    (1..=BESIDE_RINGS).find_map(|ring| {
+        (0..BESIDE_DIRECTIONS)
+            .filter_map(|direction| {
+                let angle = direction as f32 / BESIDE_DIRECTIONS as f32 * std::f32::consts::TAU;
+                let at = xz + Vec2::from_angle(angle) * ring as f32;
+                geom.ground_nearest(at, feet_y)
+                    .map(|y| Vec3::new(at.x, y, at.y))
+            })
+            .min_by(|a, b| (a.y - feet_y).abs().total_cmp(&(b.y - feet_y).abs()))
+    })
 }
 
 /// One airborne tick: the column that the body goes to, and the height at which

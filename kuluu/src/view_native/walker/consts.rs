@@ -110,6 +110,11 @@ pub const CONTACT_TICKS_PER_SEC: f32 = crate::view_native::input::RETAIL_MOVE_TI
 /// yalms. Tuning knob.
 pub const VOID_FALL_MAX: f32 = 8.0;
 
+/// How far a seed with no floor in its column looks for a floor beside it: rings
+/// of one yalm, and the directions on each ring. Tuning knobs.
+pub const BESIDE_RINGS: u32 = 16;
+pub const BESIDE_DIRECTIONS: u32 = 16;
+
 /// Falling: retail's fall, read from
 /// research/XIClient/src/XIClient/source/World/Actor/CollidableActor.cpp
 /// CollidableActor::OnMove: the actor carries a downward step that grows by

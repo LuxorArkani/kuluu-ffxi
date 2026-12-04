@@ -313,6 +313,16 @@ pub fn spawn_chat_window(mut commands: Commands) {
 /// The start of the sender of a tell that the player sent.
 const SENT_TO: &str = "To ";
 
+/// The name of a character has one capital letter, the first one.
+fn name_of(typed: &str) -> String {
+    let lower = typed.to_lowercase();
+    let mut letters = lower.chars();
+    letters
+        .next()
+        .map(|first| first.to_uppercase().chain(letters).collect())
+        .unwrap_or_default()
+}
+
 /// The engine shows a tell that the player sent and a tell to the player in the same way.
 fn line_text(line: &ChatLine) -> String {
     match line.channel {
@@ -359,7 +369,7 @@ fn send(scene: &mut SceneState, cmd_tx: &CommandTx, command: AgentCommand) {
             echo(
                 scene,
                 ChatChannel::Tell,
-                format!("{SENT_TO}{to}"),
+                format!("{SENT_TO}{}", name_of(to)),
                 text.clone(),
             );
         }
@@ -721,6 +731,7 @@ mod tests {
         assert_eq!(line_text(&line), "From Embers: hi");
         line.sender = format!("{SENT_TO}Embers");
         assert_eq!(line_text(&line), "To Embers: hi");
+        assert_eq!(name_of("volGATH"), "Volgath");
     }
 
     #[test]
