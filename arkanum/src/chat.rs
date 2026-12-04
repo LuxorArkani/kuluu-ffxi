@@ -310,6 +310,20 @@ pub fn spawn_chat_window(mut commands: Commands) {
         });
 }
 
+/// The start of the sender of a tell that the player sent.
+const SENT_TO: &str = "To ";
+
+/// The engine shows a tell that the player sent and a tell to the player in the same way.
+fn line_text(line: &ChatLine) -> String {
+    match line.channel {
+        ChatChannel::Tell if line.sender.starts_with(SENT_TO) => {
+            format!("{}: {}", line.sender, line.text)
+        }
+        ChatChannel::Tell => format!("From {}: {}", line.sender, line.text),
+        _ => format_chat_line(line.channel, &line.sender, &line.text),
+    }
+}
+
 fn echo(scene: &mut SceneState, channel: ChatChannel, sender: String, text: String) {
     scene.push_local_toast(ChatLine {
         spans: Vec::new(),
@@ -342,7 +356,12 @@ fn send(scene: &mut SceneState, cmd_tx: &CommandTx, command: AgentCommand) {
             echo(scene, channel_of_kind(*kind), sender, text.clone());
         }
         AgentCommand::Tell { to, text } => {
-            echo(scene, ChatChannel::Tell, to.clone(), text.clone());
+            echo(
+                scene,
+                ChatChannel::Tell,
+                format!("{SENT_TO}{to}"),
+                text.clone(),
+            );
         }
         _ => {}
     }
@@ -629,10 +648,7 @@ pub fn update_chat_window(
     for (row, mut text, mut colour) in &mut rows {
         let line = line_for_row(lines.len(), chat.scroll, row.0).map(|at| lines[at]);
         let (value, wanted) = match line {
-            Some(line) => (
-                format_chat_line(line.channel, &line.sender, &line.text),
-                channel_color(line.channel),
-            ),
+            Some(line) => (line_text(line), channel_color(line.channel)),
             None => (String::new(), palette::TEXT),
         };
         if text.0 != value {
@@ -690,6 +706,21 @@ mod tests {
         assert_eq!(line_for_row(10, 0, 10), None);
         assert_eq!(line_for_row(10, 3, 0), Some(6));
         assert_eq!(line_for_row(0, 0, 0), None);
+    }
+
+    #[test]
+    fn a_tell_says_who_sent_it() {
+        let mut line = ChatLine {
+            spans: Vec::new(),
+            channel: ChatChannel::Tell,
+            sender: "Embers".into(),
+            text: "hi".into(),
+            server_ts: 0,
+            local_seq: 0,
+        };
+        assert_eq!(line_text(&line), "From Embers: hi");
+        line.sender = format!("{SENT_TO}Embers");
+        assert_eq!(line_text(&line), "To Embers: hi");
     }
 
     #[test]

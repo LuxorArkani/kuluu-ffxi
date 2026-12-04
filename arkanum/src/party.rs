@@ -256,9 +256,20 @@ fn entries(snap: &SceneSnapshot, id: u32) -> Vec<Act> {
         };
     }
     let member = in_party && snap.party.iter().any(|member| member.id == id);
+    // The server gives control only over the characters of the own account.
+    let first = if snap
+        .companions
+        .roster
+        .iter()
+        .any(|entry| entry.char_id == id)
+    {
+        vec![Act::Control, Act::Tell]
+    } else {
+        vec![Act::Tell, Act::Befriend]
+    };
     match (member, leads(snap)) {
-        (true, true) => vec![Act::Control, Act::Tell, Act::MakeLeader, Act::Kick],
-        (true, false) => vec![Act::Control, Act::Tell],
+        (true, true) => [first, vec![Act::MakeLeader, Act::Kick]].concat(),
+        (true, false) => first,
         // Only the leader of a party can invite a player to it.
         (false, false) if in_party => vec![Act::Tell, Act::Befriend],
         (false, _) => vec![Act::Invite, Act::Tell, Act::Befriend],
@@ -562,7 +573,7 @@ mod tests {
         let leader = snapshot(vec![member(OWN, true), member(FRIEND, false)]);
         assert_eq!(
             entries(&leader, FRIEND),
-            vec![Act::Control, Act::Tell, Act::MakeLeader, Act::Kick]
+            vec![Act::Tell, Act::Befriend, Act::MakeLeader, Act::Kick]
         );
         assert_eq!(entries(&leader, STRANGER).first(), Some(&Act::Invite));
         assert_eq!(entries(&leader, OWN), vec![Act::Leave]);
@@ -570,8 +581,18 @@ mod tests {
         last.party.retain(|member| member.id == OWN);
         assert_eq!(entries(&last, OWN), vec![Act::Leave]);
         let follower = snapshot(vec![member(OWN, false), member(FRIEND, true)]);
-        assert_eq!(entries(&follower, FRIEND), vec![Act::Control, Act::Tell]);
+        assert_eq!(entries(&follower, FRIEND), vec![Act::Tell, Act::Befriend]);
         assert_eq!(entries(&follower, STRANGER), vec![Act::Tell, Act::Befriend]);
+    }
+
+    #[test]
+    fn only_a_companion_can_be_controlled() {
+        let mut snap = snapshot(vec![member(OWN, false), member(FRIEND, true)]);
+        snap.companions.roster = vec![kuluu_snapshot::CompanionEntry {
+            char_id: FRIEND,
+            ..default()
+        }];
+        assert_eq!(entries(&snap, FRIEND), vec![Act::Control, Act::Tell]);
     }
 
     #[test]

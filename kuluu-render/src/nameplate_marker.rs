@@ -7,7 +7,17 @@
 //! `BuildTelemetryActorName` assembles the prefix; :204
 //! `GetPrimaryActorNameMarker` and :296 `GetSecondaryActorNameMarker` choose it.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use kuluu_snapshot::{CharFlags, Entity, EntityKind};
+
+static NEW_PLAYER_HIDDEN: AtomicBool = AtomicBool::new(false);
+
+/// Enhanced (Arkanum): no question mark over a new player. Arkanum shows a question mark for the next
+/// step of a quest. A process flag, because the plates are made where no resource is available.
+pub fn hide_new_player_mark() {
+    NEW_PLAYER_HIDDEN.store(true, Ordering::Relaxed);
+}
 
 /// Glyph codes retail uses for the nameplate icons, indexed into the shape
 /// group as `code - FIRST_GLYPH_CODE`
@@ -196,7 +206,7 @@ fn primary_marker(flags: &CharFlags, monstrosity: bool) -> Option<u8> {
     if flags.lfg {
         return Some(glyph::SEEKING);
     }
-    if flags.new_character {
+    if flags.new_character && !NEW_PLAYER_HIDDEN.load(Ordering::Relaxed) {
         return Some(glyph::NEW_PLAYER);
     }
     if flags.bazaar {

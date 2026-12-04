@@ -200,6 +200,7 @@ fn main() -> Result<()> {
         .init_resource::<obstacles::ObstacleSet>()
         .init_resource::<collision_bvh::ZoneCollisionBvh>();
     kuluu_render::hud::menu::set_root_grouped(true);
+    kuluu_render::nameplate_marker::hide_new_player_mark();
     app.add_plugins((
         ViewerCorePlugin::<NativeSource>::default(),
         MousePlugin,
