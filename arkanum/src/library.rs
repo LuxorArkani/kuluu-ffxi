@@ -66,7 +66,7 @@ pub struct Document {
 }
 
 impl Document {
-    fn parse(text: &str) -> Self {
+    pub fn parse(text: &str) -> Self {
         let mut lines = text.lines().map(Row::parse);
         Self {
             head: lines.next().unwrap_or_default(),
@@ -112,6 +112,8 @@ pub struct Library {
     pub foes: HashMap<u32, Foe>,
     /// The server has the scripts.
     pub known: bool,
+    /// How many times a counter of the auction house opened.
+    pub counters: u32,
     count: u32,
     parts: Parts,
     /// The character and the zone that the program said hello for.
@@ -192,6 +194,10 @@ pub fn read_documents_system(
     loop {
         let update = match events.0.try_recv() {
             Ok(AgentEvent::Companion { update }) => update,
+            Ok(AgentEvent::AuctionMenuOpened) => {
+                library.counters += 1;
+                continue;
+            }
             Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) => continue,
             Err(_) => return,
         };

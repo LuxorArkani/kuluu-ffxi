@@ -25,6 +25,7 @@ mod login;
 mod loot;
 mod mail;
 mod map;
+mod market;
 mod marks;
 mod menu;
 mod movement;
@@ -214,6 +215,7 @@ fn main() -> Result<()> {
         panel::PanelPlugin::<key_items::KeyItemsUi>::default(),
         panel::PanelPlugin::<crafts::CraftsUi>::default(),
         panel::PanelPlugin::<mail::MailUi>::default(),
+        panel::PanelPlugin::<market::MarketUi>::default(),
         panel::PanelPlugin::<sets::SetsUi>::default(),
     ));
     // The click rules of Arkanum take the place of the click system of the engine.

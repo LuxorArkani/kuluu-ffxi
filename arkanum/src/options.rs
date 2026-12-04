@@ -34,6 +34,8 @@ pub enum WindowKey {
     KeyItems,
     /// The delivery box.
     Mail,
+    /// The auction house.
+    Market,
     /// The macros and the gear sets.
     Sets,
     /// The signs for enemies and places.
@@ -48,7 +50,7 @@ pub enum WindowKey {
 }
 
 impl WindowKey {
-    pub const EACH: [WindowKey; 17] = [
+    pub const EACH: [WindowKey; 18] = [
         WindowKey::Bag,
         WindowKey::Spells,
         WindowKey::Character,
@@ -60,6 +62,7 @@ impl WindowKey {
         WindowKey::Crafts,
         WindowKey::KeyItems,
         WindowKey::Mail,
+        WindowKey::Market,
         WindowKey::Sets,
         WindowKey::Marks,
         WindowKey::Hunts,
@@ -82,6 +85,7 @@ impl WindowKey {
             WindowKey::Crafts => "crafts",
             WindowKey::KeyItems => "key-items",
             WindowKey::Mail => "mail",
+            WindowKey::Market => "market",
             WindowKey::Sets => "sets",
             WindowKey::Marks => "marks",
             WindowKey::Hunts => "hunts",
@@ -104,6 +108,7 @@ impl WindowKey {
             WindowKey::Crafts => "Recipe book",
             WindowKey::KeyItems => "Key items",
             WindowKey::Mail => "Delivery box",
+            WindowKey::Market => "Auction house",
             WindowKey::Sets => "Macros and gear sets",
             WindowKey::Marks => "Marks",
             WindowKey::Hunts => "Notorious monsters",
@@ -126,6 +131,7 @@ impl WindowKey {
             WindowKey::Crafts => Some(KeyCode::KeyR),
             WindowKey::KeyItems => Some(KeyCode::KeyL),
             WindowKey::Mail => Some(KeyCode::KeyG),
+            WindowKey::Market => Some(KeyCode::KeyU),
             WindowKey::Sets => Some(KeyCode::KeyY),
             WindowKey::Marks => Some(KeyCode::KeyX),
             WindowKey::Hunts => Some(KeyCode::KeyH),
