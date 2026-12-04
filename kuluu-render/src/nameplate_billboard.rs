@@ -106,6 +106,18 @@ const ON_SCREEN_MARGIN_YALMS: f32 = 5.0;
 /// frame.
 const OFFSCREEN_RASTER_CHECK_INTERVAL_FRAMES: u32 = RETAIL_FPS as u32 / 2;
 
+/// Enhanced: a short text before the name of an entity, with its own colour.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NameplateTag {
+    pub text: String,
+    pub color: [u8; 4],
+}
+
+/// Enhanced: the tags of the name plates, by the id of the entity. The front end fills it. With no
+/// tag a name plate is the same as in the game.
+#[derive(Resource, Debug, Default)]
+pub struct NameplateTags(pub std::collections::HashMap<u32, NameplateTag>);
+
 #[derive(Resource)]
 pub struct BillboardFont(pub Arc<FontArc>);
 
@@ -127,6 +139,7 @@ pub struct RasterKey {
     pub hp: Option<u8>,
     pub markers: Vec<u8>,
     pub linkshell_tint: [u8; 4],
+    pub tag: Option<NameplateTag>,
 }
 
 impl RasterKey {
@@ -136,6 +149,7 @@ impl RasterKey {
             && self.hp == other.hp
             && self.markers == other.markers
             && self.linkshell_tint == other.linkshell_tint
+            && self.tag == other.tag
     }
 }
 
@@ -259,6 +273,7 @@ pub struct RasterInputs<'w> {
     /// A running event's 0xB5 renames (event_dialog.rs); win over the
     /// record's name while set.
     pub name_overrides: Res<'w, crate::cutscene::EventNameOverrides>,
+    pub tags: Res<'w, NameplateTags>,
 }
 
 pub fn is_self_billboard(entity_id: u32, self_char_id: Option<u32>) -> bool {
@@ -545,7 +560,10 @@ pub fn update_nameplate_billboards_system(
             self_id: self_char_id,
             party: &state.snapshot.party,
         };
-        let key = raster_key_for(&rec.entity, ctx, &raster.name_colors, settings.mob_hp_under);
+        let key = RasterKey {
+            tag: raster.tags.0.get(&np.entity_id).cloned(),
+            ..raster_key_for(&rec.entity, ctx, &raster.name_colors, settings.mob_hp_under)
+        };
         let effective_name = raster
             .name_overrides
             .get(np.entity_id)
@@ -603,6 +621,7 @@ pub fn update_nameplate_billboards_system(
             &want.markers,
             want.linkshell_tint,
             Some(&raster.icons),
+            want.tag.as_ref(),
         );
         aspect.width = new_img.image.width();
         aspect.height = new_img.image.height();
@@ -661,6 +680,7 @@ fn raster_key_for(
         hp,
         markers,
         linkshell_tint,
+        tag: None,
     }
 }
 
@@ -823,6 +843,11 @@ fn layout_icons(
     (placements, pen * unit_px)
 }
 
+/// Enhanced: a text with the letters and the dark edge of a name plate, as a picture.
+pub fn text_image(font: &FontArc, text: &str, color: [u8; 4]) -> Image {
+    rasterize_plate(font, text, NAME_PX, color, None, &[], [0; 4], None, None).image
+}
+
 /// The plate texture plus the texture-space y of its text line's center, so the
 /// world transform can pin the line to the anchor however tall the icon overhang
 /// makes the box.
@@ -841,6 +866,7 @@ fn rasterize_plate(
     markers: &[u8],
     linkshell_tint: [u8; 4],
     icons: Option<&crate::nameplate_icons::NameplateIcons>,
+    tag: Option<&NameplateTag>,
 ) -> PlateImage {
     let scale = PxScale::from(px);
     let scaled = font.as_scaled(scale);
@@ -871,7 +897,12 @@ fn rasterize_plate(
     let mut max_x = 0.0_f32;
     let mut glyphs = Vec::with_capacity(text.chars().count());
     let mut prev = None;
-    for ch in text.chars() {
+    let tag_text = tag.map(|tag| tag.text.as_str()).unwrap_or_default();
+    let mut tag_width = 0.0_f32;
+    for (index, ch) in tag_text.chars().chain(text.chars()).enumerate() {
+        if index == tag_text.chars().count() {
+            tag_width = pen_x;
+        }
         let g = scaled.scaled_glyph(ch);
         if let Some(p) = prev {
             pen_x += scaled.kern(p, g.id);
@@ -921,12 +952,18 @@ fn rasterize_plate(
     }
 
     let mut pixels = vec![0u8; (width * height * 4) as usize];
+    let name_color = color;
+    let tag_end = text_origin_x as i32 + tag_width.round() as i32;
     let r = OUTLINE_RADIUS_PX;
     let r2 = r * r;
     let w_i = width as i32;
     let text_h_i = text_height as i32;
     for y in 0..text_h_i {
         for x in 0..w_i {
+            let color = match tag {
+                Some(tag) if x < tag_end => tag.color,
+                _ => name_color,
+            };
             let text_alpha = coverage[(y * w_i + x) as usize];
 
             let mut outline_alpha: u8 = 0;
@@ -1237,7 +1274,17 @@ mod icon_raster_tests {
     #[test]
     fn raster_is_premultiplied_no_texel_outshines_its_coverage() {
         let font = font();
-        let plate = rasterize_plate(&font, "Test", NAME_PX, WHITE, Some(50), &[], WHITE, None);
+        let plate = rasterize_plate(
+            &font,
+            "Test",
+            NAME_PX,
+            WHITE,
+            Some(50),
+            &[],
+            WHITE,
+            None,
+            None,
+        );
         let data = plate.image.data.as_ref().expect("raster is CPU-side");
         let mip0 = (plate.image.width() * plate.image.height() * 4) as usize;
         let quantization_slack = 2.0 / 255.0;
@@ -1255,9 +1302,9 @@ mod icon_raster_tests {
     #[test]
     fn no_markers_leaves_the_plate_the_size_it_always_was() {
         let font = font();
-        let bare = rasterize_plate(&font, "Test", NAME_PX, WHITE, None, &[], WHITE, None);
+        let bare = rasterize_plate(&font, "Test", NAME_PX, WHITE, None, &[], WHITE, None, None);
         let with_empty_icons =
-            rasterize_plate(&font, "Test", NAME_PX, WHITE, None, &[], WHITE, None);
+            rasterize_plate(&font, "Test", NAME_PX, WHITE, None, &[], WHITE, None, None);
         assert_eq!(bare.image.width(), with_empty_icons.image.width());
         assert_eq!(bare.image.height(), with_empty_icons.image.height());
     }
@@ -1269,7 +1316,7 @@ mod icon_raster_tests {
     fn a_real_bare_raster_needs_no_quad_rise() {
         let font = font();
         let line_px = text_line_height_px(&font, NAME_PX) as f32;
-        let bare = rasterize_plate(&font, "Test", NAME_PX, WHITE, None, &[], WHITE, None);
+        let bare = rasterize_plate(&font, "Test", NAME_PX, WHITE, None, &[], WHITE, None, None);
         assert_eq!(
             quad_center_rise(0.02, line_px, bare.image.height(), bare.text_center_y_px),
             0.0
@@ -1279,7 +1326,7 @@ mod icon_raster_tests {
     #[test]
     fn markers_without_a_loaded_glyph_set_are_a_no_op() {
         let font = font();
-        let bare = rasterize_plate(&font, "Test", NAME_PX, WHITE, None, &[], WHITE, None);
+        let bare = rasterize_plate(&font, "Test", NAME_PX, WHITE, None, &[], WHITE, None, None);
         let unresolved = rasterize_plate(
             &font,
             "Test",
@@ -1288,6 +1335,7 @@ mod icon_raster_tests {
             None,
             &[glyph::LINKSHELL],
             WHITE,
+            None,
             None,
         );
         assert_eq!(
@@ -1315,6 +1363,7 @@ mod icon_raster_tests {
             &[],
             WHITE,
             Some(&icons),
+            None,
         );
         let with_pearl = rasterize_plate(
             &font,
@@ -1325,6 +1374,7 @@ mod icon_raster_tests {
             &[glyph::LINKSHELL],
             WHITE,
             Some(&icons),
+            None,
         );
         assert!(
             with_pearl.image.width() > bare.image.width(),
@@ -1354,6 +1404,7 @@ mod icon_raster_tests {
             &[glyph::LINKSHELL],
             WHITE,
             Some(&icons),
+            None,
         );
         let tinted = rasterize_plate(
             &font,
@@ -1364,6 +1415,7 @@ mod icon_raster_tests {
             &[glyph::LINKSHELL],
             red,
             Some(&icons),
+            None,
         );
         assert_eq!(untinted.image.width(), tinted.image.width());
         assert_ne!(
@@ -1410,6 +1462,7 @@ mod icon_raster_tests {
             &[glyph::AWAY],
             WHITE,
             Some(&icons),
+            None,
         );
         let with_tint = rasterize_plate(
             &font,
@@ -1420,6 +1473,7 @@ mod icon_raster_tests {
             &[glyph::AWAY],
             [255, 0, 0, 255],
             Some(&icons),
+            None,
         );
         assert_eq!(plain.image.data, with_tint.image.data);
     }
@@ -1441,6 +1495,7 @@ mod icon_raster_tests {
             &[glyph::JOB_MASTER],
             WHITE,
             Some(&icons),
+            None,
         );
         let star_with_tail = rasterize_plate(
             &font,
@@ -1451,6 +1506,7 @@ mod icon_raster_tests {
             &[glyph::JOB_MASTER, glyph::JOB_MASTER_TAIL],
             WHITE,
             Some(&icons),
+            None,
         );
         assert_eq!(star.image.width(), star_with_tail.image.width());
         assert_ne!(
@@ -1555,6 +1611,7 @@ mod tests {
             .init_resource::<Assets<StandardMaterial>>()
             .init_resource::<Assets<Image>>()
             .init_resource::<BillboardFont>()
+            .init_resource::<NameplateTags>()
             .init_resource::<crate::nameplate_color::NameColorTable>()
             .init_resource::<crate::nameplate_icons::NameplateIcons>()
             .init_resource::<NameplateBillboardDebug>()
@@ -1660,6 +1717,7 @@ mod tests {
             .init_resource::<Assets<StandardMaterial>>()
             .init_resource::<Assets<Image>>()
             .init_resource::<BillboardFont>()
+            .init_resource::<NameplateTags>()
             .init_resource::<crate::nameplate_color::NameColorTable>()
             .init_resource::<crate::nameplate_icons::NameplateIcons>()
             .init_resource::<NameplateBillboardDebug>()

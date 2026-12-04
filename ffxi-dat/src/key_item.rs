@@ -88,13 +88,13 @@ fn decode_text(encoded: &[u8]) -> String {
 
 /// A rotated byte is zero only if it was, so the terminator is found before the
 /// shift is known.
-fn read_text_at(section: &[u8], offset: usize) -> Option<String> {
+pub(crate) fn read_text_at(section: &[u8], offset: usize) -> Option<String> {
     let rest = section.get(offset..)?;
     let end = rest.iter().position(|&b| b == 0)?;
     Some(decode_text(&rest[..end]))
 }
 
-fn read_u32_le(b: &[u8], off: usize) -> Option<u32> {
+pub(crate) fn read_u32_le(b: &[u8], off: usize) -> Option<u32> {
     let w = b.get(off..off + size_of::<u32>())?;
     Some(u32::from_le_bytes([w[0], w[1], w[2], w[3]]))
 }
@@ -146,6 +146,22 @@ pub fn parse_key_item_names(dat_bytes: &[u8]) -> Result<BTreeMap<u16, String>, K
     Ok(names)
 }
 
+/// The file with the texts of the key items, the quests and the missions.
+pub(crate) fn text_path(root: &DatRoot) -> std::path::PathBuf {
+    match root.resolve(KEY_ITEM_TEXT_FILE_ID) {
+        Ok(loc) => loc.path_under(root),
+        Err(e) => {
+            let fallback = root.root().join(KEY_ITEM_TEXT_ERA_ROM_PATH);
+            eprintln!(
+                "key item text: file id {KEY_ITEM_TEXT_FILE_ID} unresolved under {} ({e}); using {}",
+                root.root().display(),
+                fallback.display()
+            );
+            fallback
+        }
+    }
+}
+
 /// The installed client's key-item names, keyed by the id
 /// `vendor/server/data/enums/key_item.yaml` uses. Empty when the DAT is
 /// missing or malformed, so a partial install degrades to whatever the caller
@@ -157,19 +173,7 @@ pub struct KeyItemTable {
 
 impl KeyItemTable {
     pub fn open_from_root(root: &DatRoot) -> KeyItemTable {
-        let path = match root.resolve(KEY_ITEM_TEXT_FILE_ID) {
-            Ok(loc) => loc.path_under(root),
-            Err(e) => {
-                let fallback = root.root().join(KEY_ITEM_TEXT_ERA_ROM_PATH);
-                eprintln!(
-                    "key item text: file id {KEY_ITEM_TEXT_FILE_ID} unresolved under {} ({e}); using {}",
-                    root.root().display(),
-                    fallback.display()
-                );
-                fallback
-            }
-        };
-        Self::open_path(&path)
+        Self::open_path(&text_path(root))
     }
 
     pub fn open(root_dir: &Path) -> KeyItemTable {

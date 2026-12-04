@@ -2693,6 +2693,8 @@ impl SessionState {
             AgentEvent::Companion { update } => {
                 use crate::companion::CompanionUpdate;
                 match update {
+                    // The front end reads the documents from the events.
+                    CompanionUpdate::Page { .. } => return false,
                     CompanionUpdate::Roster { roster } => {
                         self.companions.roster.clone_from(roster);
                     }

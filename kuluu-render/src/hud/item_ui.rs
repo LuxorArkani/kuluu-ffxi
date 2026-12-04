@@ -63,9 +63,18 @@ pub fn focus_detail(
     let Some(item_no) = item_no else {
         return (NO_ITEM_PROMPT.to_string(), Vec::new());
     };
-    let dat = icon_cache
-        .table(dat_root)
-        .and_then(|table| item_detail::lookup_static(&table, item_no));
+    let table = icon_cache.table(dat_root);
+    item_text(item_no, focused_slot, snap, table.as_deref())
+}
+
+/// The name and the detail rows of an item, for a window that has the item table itself.
+pub fn item_text(
+    item_no: u16,
+    focused_slot: Option<(u8, u8)>,
+    snap: &kuluu_snapshot::SceneSnapshot,
+    table: Option<&ffxi_dat::item_dat::ItemTable>,
+) -> (String, Vec<String>) {
+    let dat = table.and_then(|table| item_detail::lookup_static(table, item_no));
     let detail = item_meta::compose_item_detail(item_no, focused_slot, snap, dat.clone());
     let name = dat
         .as_ref()

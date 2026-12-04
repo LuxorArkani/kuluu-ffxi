@@ -275,7 +275,7 @@ pub fn map_input_system(
 }
 
 /// The name of the area for the player.
-fn area_name(zone: Option<u16>) -> String {
+pub(crate) fn area_name(zone: Option<u16>) -> String {
     zone.and_then(kuluu_nav::zone_name)
         .map_or_else(|| UNKNOWN_AREA.to_string(), readable_name)
 }
@@ -310,7 +310,7 @@ pub(crate) fn readable_name(name: &str) -> String {
     out
 }
 
-fn grid_label(column: char, row: u8) -> String {
+pub(crate) fn grid_label(column: char, row: u8) -> String {
     format!("({column}-{row})")
 }
 

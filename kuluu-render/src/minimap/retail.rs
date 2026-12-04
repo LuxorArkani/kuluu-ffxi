@@ -25,6 +25,12 @@ impl MapCalibration {
         }
         self.dll.clone()
     }
+
+    /// The column and the row of a place on the map of its zone.
+    pub fn grid_place(&self, zone: u16, xz: Vec2) -> Option<(char, u8)> {
+        let record = zone_map_for_player(self.dll.as_ref()?, zone, Some(xz))?;
+        Some(zone_map_to_aabb(&record).world_to_grid(Vec3::new(xz.x, 0.0, xz.y)))
+    }
 }
 
 #[derive(Resource, Default)]

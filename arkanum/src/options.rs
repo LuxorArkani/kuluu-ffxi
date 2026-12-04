@@ -22,16 +22,49 @@ pub enum WindowKey {
     Character,
     Companions,
     Map,
+    /// The bags of all the characters of the account.
+    Storage,
+    /// The places that the player can go to.
+    Travel,
+    /// The jobs and the merits of the player and the companions.
+    Jobs,
+    /// The recipe book.
+    Crafts,
+    /// The key items.
+    KeyItems,
+    /// The delivery box.
+    Mail,
+    /// The macros and the gear sets.
+    Sets,
+    /// The signs for enemies and places.
+    Marks,
+    /// The notorious monsters.
+    Hunts,
+    /// The details of an enemy.
+    Enemy,
+    /// The list of all the windows.
+    Windows,
     Settings,
 }
 
 impl WindowKey {
-    pub const EACH: [WindowKey; 6] = [
+    pub const EACH: [WindowKey; 17] = [
         WindowKey::Bag,
         WindowKey::Spells,
         WindowKey::Character,
         WindowKey::Companions,
         WindowKey::Map,
+        WindowKey::Storage,
+        WindowKey::Travel,
+        WindowKey::Jobs,
+        WindowKey::Crafts,
+        WindowKey::KeyItems,
+        WindowKey::Mail,
+        WindowKey::Sets,
+        WindowKey::Marks,
+        WindowKey::Hunts,
+        WindowKey::Enemy,
+        WindowKey::Windows,
         WindowKey::Settings,
     ];
 
@@ -43,6 +76,17 @@ impl WindowKey {
             WindowKey::Character => "character",
             WindowKey::Companions => "companions",
             WindowKey::Map => "map",
+            WindowKey::Storage => "storage",
+            WindowKey::Travel => "travel",
+            WindowKey::Jobs => "jobs",
+            WindowKey::Crafts => "crafts",
+            WindowKey::KeyItems => "key-items",
+            WindowKey::Mail => "mail",
+            WindowKey::Sets => "sets",
+            WindowKey::Marks => "marks",
+            WindowKey::Hunts => "hunts",
+            WindowKey::Enemy => "enemy",
+            WindowKey::Windows => "windows",
             WindowKey::Settings => "settings",
         }
     }
@@ -54,6 +98,17 @@ impl WindowKey {
             WindowKey::Character => "Character",
             WindowKey::Companions => "Companions",
             WindowKey::Map => "Map",
+            WindowKey::Storage => "All bags",
+            WindowKey::Travel => "Travel",
+            WindowKey::Jobs => "Jobs and merits",
+            WindowKey::Crafts => "Recipe book",
+            WindowKey::KeyItems => "Key items",
+            WindowKey::Mail => "Delivery box",
+            WindowKey::Sets => "Macros and gear sets",
+            WindowKey::Marks => "Marks",
+            WindowKey::Hunts => "Notorious monsters",
+            WindowKey::Enemy => "Enemy details",
+            WindowKey::Windows => "More",
             WindowKey::Settings => "Settings",
         }
     }
@@ -65,6 +120,17 @@ impl WindowKey {
             WindowKey::Character => Some(KeyCode::KeyC),
             WindowKey::Companions => Some(KeyCode::KeyN),
             WindowKey::Map => Some(KeyCode::KeyM),
+            WindowKey::Storage => Some(KeyCode::KeyK),
+            WindowKey::Travel => Some(KeyCode::KeyT),
+            WindowKey::Jobs => Some(KeyCode::KeyJ),
+            WindowKey::Crafts => Some(KeyCode::KeyR),
+            WindowKey::KeyItems => Some(KeyCode::KeyL),
+            WindowKey::Mail => Some(KeyCode::KeyG),
+            WindowKey::Sets => Some(KeyCode::KeyY),
+            WindowKey::Marks => Some(KeyCode::KeyX),
+            WindowKey::Hunts => Some(KeyCode::KeyH),
+            WindowKey::Enemy => Some(KeyCode::KeyV),
+            WindowKey::Windows => Some(KeyCode::KeyO),
             WindowKey::Settings => None,
         }
     }
@@ -80,20 +146,24 @@ impl WindowKey {
 pub enum Switch {
     /// After the enemy is defeated, the character turns to the next enemy of the party.
     NextEnemy,
+    /// The level of an enemy is before its name.
+    EnemyLevels,
 }
 
 impl Switch {
-    pub const EACH: [Switch; 1] = [Switch::NextEnemy];
+    pub const EACH: [Switch; 2] = [Switch::NextEnemy, Switch::EnemyLevels];
 
     fn name(self) -> &'static str {
         match self {
             Switch::NextEnemy => "next-enemy",
+            Switch::EnemyLevels => "enemy-levels",
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
             Switch::NextEnemy => "Turn to the next enemy after a kill",
+            Switch::EnemyLevels => "Show the level by the name of an enemy",
         }
     }
 
@@ -103,12 +173,16 @@ impl Switch {
                 "When the enemy that you attack is defeated, you attack the nearest enemy that \
                  already fights your party. It never attacks an enemy that is at peace."
             }
+            Switch::EnemyLevels => {
+                "The colour of the level shows how difficult the enemy is for you. An enemy with ! \
+                 attacks when it notices you."
+            }
         }
     }
 
     fn usual(self) -> bool {
         match self {
-            Switch::NextEnemy => true,
+            Switch::NextEnemy | Switch::EnemyLevels => true,
         }
     }
 }

@@ -8,7 +8,7 @@
 use bevy::prelude::*;
 use kuluu::view_native::action_bar::command_line;
 use kuluu_render::hud::action_bar::{
-    cooldown_seconds, picker_actions, tile_colour, timer_text, ActionBar, PickerTab,
+    cooldown_seconds, picker_actions, tile_colour, timer_text, ActionBar, PickerTab, SlotAction,
     SlotIconLoader, SLOT_COUNT, SLOT_KEYS,
 };
 use kuluu_render::hud::style::text_font;
@@ -16,6 +16,7 @@ use kuluu_render::{MousePointer, SceneState};
 
 use crate::calls::{CallBar, CallFill, CallLabel};
 use crate::chat::Commander;
+use crate::sets::{GEAR_PREFIX, MACRO_PREFIX};
 use crate::ui::{palette, Movable, TextFocus, UiBlock, UnderPointer};
 
 const SLOT_PX: f32 = 44.0;
@@ -77,6 +78,15 @@ const PICKER_TABS: [(PickerTab, &str); 4] = [
     (PickerTab::Items, "Items"),
 ];
 const EMPTY_LIST_TEXT: &str = "Nothing to put here yet.";
+
+/// The name of an action. A macro and a gear set have their own names.
+fn slot_label(action: &SlotAction) -> String {
+    let label = action.label();
+    [MACRO_PREFIX, GEAR_PREFIX]
+        .iter()
+        .find_map(|prefix| label.strip_prefix(prefix))
+        .map_or_else(|| label.clone(), str::to_string)
+}
 
 #[derive(Component)]
 pub struct BarSlot(usize);
@@ -611,7 +621,7 @@ pub fn update_action_bar(
     }
     for (name, mut text) in &mut names {
         let value = match action(name.0) {
-            Some(a) if !has_image[name.0] => a.label(),
+            Some(a) if !has_image[name.0] => slot_label(a),
             _ => String::new(),
         };
         set_text(&mut text, value);
@@ -652,7 +662,7 @@ pub fn update_action_bar(
         }
         if hovered {
             hovered_label = match action(slot.0) {
-                Some(a) => a.label(),
+                Some(a) => slot_label(a),
                 None => "Right-click to fill this slot".to_string(),
             };
         }

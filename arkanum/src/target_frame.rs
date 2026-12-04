@@ -1,16 +1,21 @@
-//! The target frame: the name, the health and the distance of the target. Tier: client-only.
+//! The target frame: the name, the health and the distance of the target. For an enemy it also has
+//! the level, the difficulty and a button for the details. Tier: enhanced.
 //!
 //! The frame is made one time. Each value changes in its place, so nothing flickers.
 
 use bevy::prelude::*;
 use kuluu_render::hud::style::text_font;
-use kuluu_render::{SceneState, Target};
+use kuluu_render::{MousePointer, SceneState, Target};
 use kuluu_snapshot::{Entity, EntityKind};
 
+use crate::foe::difficulty_words;
+use crate::library::Library;
+use crate::marks::sign_of;
+use crate::panel::LookAsk;
 use crate::targeting::Notice;
-use crate::ui::{palette, Movable, UiBlock};
+use crate::ui::{palette, Movable, UiBlock, UnderPointer};
 
-const FRAME_WIDTH_PX: f32 = 260.0;
+const FRAME_WIDTH_PX: f32 = 290.0;
 const FRAME_TOP_PX: f32 = 28.0;
 const FRAME_PAD_PX: f32 = 8.0;
 const FRAME_GAP_PX: f32 = 5.0;
@@ -20,6 +25,11 @@ const NAME_FONT_PX: f32 = 16.0;
 const DETAIL_FONT_PX: f32 = 12.0;
 const BAR_HEIGHT_PX: f32 = 14.0;
 const BAR_RADIUS_PX: f32 = 3.0;
+const LOOK_LABEL: &str = "Details";
+const LOOK_PAD_X_PX: f32 = 7.0;
+const LOOK_PAD_Y_PX: f32 = 2.0;
+const LOOK_IDLE: Color = Color::srgba(1.0, 1.0, 1.0, 0.08);
+const LOOK_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.22);
 const NOTICE_TOP_PX: f32 = 120.0;
 const NOTICE_FONT_PX: f32 = 14.0;
 const PERCENT_FULL: f32 = 100.0;
@@ -43,6 +53,16 @@ pub struct TargetHealthFill;
 
 #[derive(Component)]
 pub struct TargetHealthText;
+
+/// The level and the difficulty of an enemy, with the button for the details.
+#[derive(Component)]
+pub struct TargetFoeRow;
+
+#[derive(Component)]
+pub struct TargetFoeText;
+
+#[derive(Component)]
+pub struct TargetLook;
 
 #[derive(Component)]
 pub struct NoticeText;
@@ -83,6 +103,39 @@ pub fn spawn_target_frame(mut commands: Commands) {
                 TextColor(palette::TEXT),
                 Pickable::IGNORE,
             ));
+            frame
+                .spawn((
+                    TargetFoeRow,
+                    Node {
+                        display: Display::None,
+                        justify_content: JustifyContent::SpaceBetween,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                ))
+                .with_children(|row| {
+                    row.spawn((
+                        TargetFoeText,
+                        Text::new(""),
+                        text_font(DETAIL_FONT_PX),
+                        TextColor(palette::TEXT),
+                        Pickable::IGNORE,
+                    ));
+                    row.spawn((
+                        TargetLook,
+                        UiBlock,
+                        Node {
+                            padding: UiRect::axes(Val::Px(LOOK_PAD_X_PX), Val::Px(LOOK_PAD_Y_PX)),
+                            border_radius: BorderRadius::all(Val::Px(BAR_RADIUS_PX)),
+                            ..default()
+                        },
+                        BackgroundColor(LOOK_IDLE),
+                        Text::new(LOOK_LABEL),
+                        text_font(DETAIL_FONT_PX),
+                        TextColor(palette::TEXT),
+                    ));
+                });
             frame
                 .spawn((
                     TargetHealthRow,
@@ -277,6 +330,50 @@ pub fn update_target_frame(
         if let Ok(mut text) = health_text.single_mut() {
             set_text(&mut text, format!("{percent}%"));
         }
+    }
+}
+
+/// Shows what the server says about the enemy, and opens its details at a click.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+pub fn update_target_foe(
+    target: Res<Target>,
+    library: Res<Library>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    pointer: Res<MousePointer>,
+    under: Res<UnderPointer>,
+    mut look: ResMut<LookAsk>,
+    mut row: Query<&mut Node, With<TargetFoeRow>>,
+    mut text: Query<(&mut Text, &mut TextColor), With<TargetFoeText>>,
+    mut button: Query<(bevy::prelude::Entity, &mut BackgroundColor), With<TargetLook>>,
+) {
+    let (Ok(mut row), Ok((mut text, mut tint)), Ok((button, mut fill))) =
+        (row.single_mut(), text.single_mut(), button.single_mut())
+    else {
+        return;
+    };
+    let foe = target
+        .id
+        .and_then(|id| library.foes.get(&id).map(|foe| (id, foe)));
+    let Some((id, foe)) = foe else {
+        set_display(&mut row, Display::None);
+        return;
+    };
+    set_display(&mut row, Display::Flex);
+    let (words, colour) = difficulty_words(foe.difficulty);
+    let sign = sign_of(&library, id).map_or_else(String::new, |(name, _)| format!("  [{name}]"));
+    set_text(&mut text, format!("{}  {words}{sign}", foe.level));
+    if tint.0 != colour {
+        tint.0 = colour;
+    }
+    let over = under.0.contains(&button);
+    let wanted = if over { LOOK_HOVER } else { LOOK_IDLE };
+    if fill.0 != wanted {
+        fill.0 = wanted;
+    }
+    let clicked =
+        mouse.just_released(MouseButton::Left) && !pointer.left_dragged && !pointer.left_drag_ended;
+    if over && clicked {
+        look.0 = Some(id);
     }
 }
 

@@ -315,6 +315,7 @@ dependencies = [
 name = "arkanum"
 version = "0.8.0"
 dependencies = [
+ "ab_glyph",
  "anyhow",
  "bevy",
  "clap",
@@ -326,6 +327,8 @@ dependencies = [
  "kuluu-render",
  "kuluu-session",
  "kuluu-snapshot",
+ "serde",
+ "serde_json",
  "tokio",
  "tracing",
  "tracing-subscriber",

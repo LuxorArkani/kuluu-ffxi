@@ -309,6 +309,7 @@ impl<S: SceneSource + Resource + Component<Mutability = bevy::ecs::component::Mu
             .init_resource::<fishing_spot::FishingSpot>()
             .init_resource::<scene::SelfAppearance>()
             .init_resource::<nameplate_billboard::BillboardFont>()
+            .init_resource::<nameplate_billboard::NameplateTags>()
             .init_resource::<nameplate_billboard::NameplateBillboardDebug>()
             .init_resource::<ui_font::UiFont>()
             .init_resource::<ui_font::WindowFonts>()

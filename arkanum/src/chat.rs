@@ -19,6 +19,7 @@ use kuluu_render::{MousePointer, SceneState, Target};
 use kuluu_session::state::AgentCommand;
 use kuluu_snapshot::{ChatChannel, ChatLine, ReactorGoal};
 
+use crate::sets::{MacroRun, GEAR_PREFIX, MACRO_PREFIX};
 use crate::ui::{palette, Movable, TextFocus, UiBlock, UnderPointer};
 
 const WINDOW_WIDTH_PX: f32 = 520.0;
@@ -360,6 +361,7 @@ pub struct Commander<'w> {
     table: Res<'w, SlashTable>,
     fishing: Res<'w, FishingSpot>,
     exit: MessageWriter<'w, AppExit>,
+    pub macros: ResMut<'w, MacroRun>,
 }
 
 impl Commander<'_> {
@@ -367,7 +369,18 @@ impl Commander<'_> {
         self.scene.push_local_toast(system_chat_line(text));
     }
 
+    /// Sends one command to the server.
+    pub fn command(&mut self, command: AgentCommand) {
+        if let Some(cmd_tx) = self.cmd_tx.as_deref() {
+            send(&mut self.scene, cmd_tx, command);
+        }
+    }
+
     pub fn run(&mut self, line: &str) {
+        if line.starts_with(MACRO_PREFIX) || line.starts_with(GEAR_PREFIX) {
+            self.macros.ask = Some(line.to_string());
+            return;
+        }
         let Some(cmd_tx) = self.cmd_tx.as_deref() else {
             return;
         };

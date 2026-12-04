@@ -11,13 +11,21 @@ mod calls;
 mod chat;
 mod companions;
 mod control;
+mod crafts;
 mod defeat;
 mod dialogue;
+mod foe;
 mod frames;
+mod hunts;
 mod interact;
+mod jobs;
+mod key_items;
+mod library;
 mod login;
 mod loot;
+mod mail;
 mod map;
+mod marks;
 mod menu;
 mod movement;
 mod options;
@@ -27,14 +35,19 @@ mod party;
 mod portrait;
 mod rule_text;
 mod rules;
+mod sets;
 mod settings;
 mod sheet;
 mod shop;
+mod storage;
 mod strip;
 mod target_frame;
 mod targeting;
+mod texts;
 mod trade;
+mod travel;
 mod ui;
+mod windows;
 mod world;
 
 use std::sync::Arc;
@@ -192,6 +205,16 @@ fn main() -> Result<()> {
     app.add_plugins((
         panel::PanelKitPlugin,
         panel::PanelPlugin::<settings::SettingsUi>::default(),
+        panel::PanelPlugin::<windows::WindowsUi>::default(),
+        panel::PanelPlugin::<foe::FoeUi>::default(),
+        panel::PanelPlugin::<hunts::HuntsUi>::default(),
+        panel::PanelPlugin::<storage::StorageUi>::default(),
+        panel::PanelPlugin::<travel::TravelUi>::default(),
+        panel::PanelPlugin::<jobs::JobsUi>::default(),
+        panel::PanelPlugin::<key_items::KeyItemsUi>::default(),
+        panel::PanelPlugin::<crafts::CraftsUi>::default(),
+        panel::PanelPlugin::<mail::MailUi>::default(),
+        panel::PanelPlugin::<sets::SetsUi>::default(),
     ));
     // The click rules of Arkanum take the place of the click system of the engine.
     app.insert_resource(kuluu_render::picking::WorldPickingEnabled(false))
@@ -212,7 +235,11 @@ fn main() -> Result<()> {
         .init_resource::<rules::RulesUi>()
         .init_resource::<loot::SharedPool>()
         .init_resource::<menu::GameMenu>()
-        .init_resource::<world::WorldUi>();
+        .init_resource::<world::WorldUi>()
+        .init_resource::<library::Library>()
+        .init_resource::<texts::Texts>()
+        .init_resource::<sets::MacroRun>()
+        .init_resource::<marks::MarksUi>();
     kuluu::view_native::action_bar::register_store(&mut app);
 
     app.add_systems(
@@ -249,6 +276,7 @@ fn main() -> Result<()> {
             world::spawn_world,
             interact::spawn_prompt,
             strip::spawn_strip,
+            marks::spawn_marks,
         ),
     );
     app.add_systems(
@@ -335,6 +363,34 @@ fn main() -> Result<()> {
     );
     app.add_systems(
         Update,
+        (
+            library::read_documents_system,
+            library::hello_system,
+            texts::open_texts_system,
+            foe::level_tags_system,
+            foe::look_system,
+            panel::run_lines_system,
+            sets::run_sets_system,
+        )
+            .chain()
+            .run_if(in_world)
+            .before(panel::PanelSystems),
+    );
+    app.add_systems(
+        Update,
+        (
+            marks::marks_input_system,
+            marks::update_mark_bar,
+            marks::update_mark_signs,
+            marks::draw_mark_rings,
+        )
+            .chain()
+            .run_if(in_world)
+            .after(chat::chat_input_system)
+            .before(targeting::click_system),
+    );
+    app.add_systems(
+        Update,
         (calls::update_calls, calls::vanish_system)
             .chain()
             .run_if(in_world),
@@ -379,6 +435,7 @@ fn main() -> Result<()> {
             targeting::swap_target_system,
             targeting::tell_target_system,
             target_frame::update_target_frame,
+            target_frame::update_target_foe,
             target_frame::update_notice,
             kuluu_render::hud::target_pointer::update_target_pointer,
         )

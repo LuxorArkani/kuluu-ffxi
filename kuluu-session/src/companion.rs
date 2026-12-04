@@ -31,6 +31,13 @@ const KIND_LOOTED: u8 = 9;
 const KIND_CALLED: u8 = 10;
 const KIND_SETTING: u8 = 11;
 const KIND_RULES: u8 = 12;
+const KIND_PAGE: u8 = 13;
+
+const PAGE_SERIAL_OFFSET: usize = 2;
+const PAGE_PART_OFFSET: usize = 4;
+const PAGE_PARTS_OFFSET: usize = 6;
+const PAGE_LENGTH_OFFSET: usize = 8;
+const PAGE_TEXT_OFFSET: usize = 10;
 
 const SETTING_INDEX_OFFSET: usize = 2;
 const SETTING_KIND_OFFSET: usize = 3;
@@ -186,6 +193,8 @@ pub enum CompanionRequest {
     Settings,
     /// Change one rule of the world. The value is in thousandths. No value is the normal value.
     SetSetting { name: String, value: Option<i32> },
+    /// A line for a script of the server, such as "hunts zone". The scripts answer with documents.
+    Line { text: String },
 }
 
 fn condition_flags(condition: &CompanionCondition) -> u8 {
@@ -287,6 +296,7 @@ impl CompanionRequest {
                 Some(value) => format!("!!setting {name} {}", *value as f32 / SETTING_SCALE),
                 None => format!("!!setting {name} default"),
             },
+            CompanionRequest::Line { text } => format!("!!{text}"),
         }
     }
 }
@@ -346,6 +356,13 @@ pub enum CompanionUpdate {
     /// One rule of the world. The server sends each of them, and one again after a change.
     Setting {
         setting: Box<WorldSetting>,
+    },
+    /// One part of a document of a script. All parts of one document have the same serial number.
+    Page {
+        serial: u16,
+        part: u16,
+        parts: u16,
+        text: String,
     },
 }
 
@@ -525,6 +542,16 @@ pub fn decode(body: &[u8]) -> Option<CompanionUpdate> {
                 rules,
             })
         }
+        KIND_PAGE => {
+            let length = usize::from(u16_at(body, PAGE_LENGTH_OFFSET)?);
+            let text = body.get(PAGE_TEXT_OFFSET..PAGE_TEXT_OFFSET + length)?;
+            Some(CompanionUpdate::Page {
+                serial: u16_at(body, PAGE_SERIAL_OFFSET)?,
+                part: u16_at(body, PAGE_PART_OFFSET)?,
+                parts: u16_at(body, PAGE_PARTS_OFFSET)?,
+                text: String::from_utf8_lossy(text).into_owned(),
+            })
+        }
         KIND_GIVEN => Some(CompanionUpdate::Given {
             cause: *body.get(GIVEN_CAUSE_OFFSET)?,
             from: u32_at(body, GIVEN_FROM_OFFSET)?,
@@ -572,6 +599,27 @@ pub fn decode(body: &[u8]) -> Option<CompanionUpdate> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_has_its_place_in_the_document() {
+        let mut body = vec![KIND_PAGE, 1, 7, 0, 1, 0, 3, 0, 4, 0];
+        body.extend_from_slice(
+            b"a	b
+  ",
+        );
+        assert_eq!(
+            decode(&body),
+            Some(CompanionUpdate::Page {
+                serial: 7,
+                part: 1,
+                parts: 3,
+                text: "a	b
+"
+                .to_string(),
+            })
+        );
+        assert_eq!(decode(&body[..11]), None);
+    }
 
     #[test]
     fn the_answer_to_a_control_request_gives_the_new_character() {

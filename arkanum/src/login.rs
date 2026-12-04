@@ -21,6 +21,7 @@ use kuluu_session::{
     auth_client, lobby_client, session, spawn_session_with_reactor, SessionHandle,
 };
 
+use crate::library::ServerEvents;
 use crate::ui::{palette, UiBlock, UnderPointer};
 
 const PANEL_WIDTH_PX: f32 = 380.0;
@@ -629,6 +630,7 @@ pub fn login_replies_system(
                 let _guard = runtime.0.enter();
                 spawn_session_with_reactor(*config, ReactorConfig::player())
             };
+            commands.insert_resource(ServerEvents(event_tx.subscribe()));
             commands.insert_resource(NativeSource::new(
                 runtime.0.handle(),
                 state_rx,

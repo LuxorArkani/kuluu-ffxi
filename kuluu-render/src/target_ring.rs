@@ -345,7 +345,8 @@ fn draw_target_ring(
     }
 }
 
-fn draw_ground_ring(
+/// A ring that follows the ground.
+pub fn draw_ground_ring(
     gizmos: &mut Gizmos,
     center: Vec2,
     ref_y: f32,

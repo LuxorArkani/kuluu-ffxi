@@ -14,15 +14,20 @@ use bevy::ecs::system::SystemParam;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 use kuluu::view_native::input::CommandTx;
-use kuluu_render::hud::action_bar::{tile_colour, SlotIcon, SlotIconLoader};
+use kuluu_render::hud::action_bar::{tile_colour, SlotAction, SlotIcon, SlotIconLoader};
 use kuluu_render::hud::style::text_font;
+use kuluu_render::minimap::retail::MapCalibration;
 use kuluu_render::{MousePointer, SceneState, Target};
 use kuluu_session::companion::CompanionRequest;
 use kuluu_session::state::AgentCommand;
 use kuluu_snapshot::SceneSnapshot;
 
+use crate::chat::Commander;
+use crate::library::Library;
+use crate::map::grid_label;
 use crate::options::{Options, WindowAsks, WindowInput, WindowKey};
 use crate::targeting::Notice;
+use crate::texts::Texts;
 use crate::ui::{palette, Movable, TextFocus, UiBlock, UnderPointer};
 
 const WINDOW_PAD_PX: f32 = 14.0;
@@ -49,6 +54,8 @@ const BUTTON_PAD_Y_PX: f32 = 3.0;
 const BUTTON_RADIUS_PX: f32 = 4.0;
 const TAB_GAP_PX: f32 = 4.0;
 const FIELD_WIDTH_PX: f32 = 220.0;
+/// A field without a text is as high as one with a text.
+const FIELD_HEIGHT_PX: f32 = 24.0;
 const FIELD_MAX_CHARS: usize = 120;
 const SCROLL_WIDTH_PX: f32 = 5.0;
 const SCROLL_MIN_PERCENT: f32 = 6.0;
@@ -71,6 +78,9 @@ pub struct Game<'w> {
     pub scene: Res<'w, SceneState>,
     pub options: Res<'w, Options>,
     pub target: Res<'w, Target>,
+    pub library: Res<'w, Library>,
+    pub texts: Res<'w, Texts>,
+    maps: Res<'w, MapCalibration>,
     time: Res<'w, Time<Real>>,
 }
 
@@ -82,6 +92,18 @@ impl Game<'_> {
     pub fn now(&self) -> f64 {
         self.time.elapsed_secs_f64()
     }
+
+    /// The name of an item and the lines about it.
+    pub fn item_text(&self, item_no: u16) -> (String, Vec<String>) {
+        self.texts.item(item_no, self.snap())
+    }
+
+    /// The part of the map that a place is in, as in "(H-9)". The place has the axes of the server.
+    pub fn grid_place(&self, zone: u16, x: f64, z: f64) -> Option<String> {
+        self.maps
+            .grid_place(zone, Vec2::new(x as f32, -z as f32))
+            .map(|(column, row)| grid_label(column, row))
+    }
 }
 
 /// What a window asks the program to do.
@@ -92,6 +114,12 @@ pub struct Asks {
     pub target: Option<u32>,
     pub options: Option<Options>,
     pub open: Option<WindowKey>,
+    /// The enemy whose details the player wants to see.
+    pub look: Option<u32>,
+    /// Command lines, as from the chat line.
+    pub run: Vec<String>,
+    /// A command line for a slot of the action bar.
+    pub bar: Option<(usize, String)>,
 }
 
 impl Asks {
@@ -398,9 +426,9 @@ struct OnLeft<A: Send + Sync + 'static>(A);
 #[derive(Component, Debug, Clone)]
 struct OnRight<A: Send + Sync + 'static>(A);
 
-/// A field and its text.
+/// A text field.
 #[derive(Component, Debug, Clone)]
-struct FieldOf<A: Send + Sync + 'static>(A, String);
+struct FieldOf<A: Send + Sync + 'static>(A);
 
 #[derive(Component)]
 struct PaneOf<P: Send + Sync + 'static>(usize, PhantomData<P>);
@@ -789,11 +817,12 @@ fn spawn_cell<A: Clone + PartialEq + Send + Sync + 'static>(
                 _ => sized(*width),
             };
             line.spawn((
-                FieldOf(act.clone(), text.clone()),
+                FieldOf(act.clone()),
                 Node {
                     padding: UiRect::axes(Val::Px(BUTTON_PAD_X_PX), Val::Px(BUTTON_PAD_Y_PX)),
                     border: UiRect::all(Val::Px(WINDOW_BORDER_PX)),
                     border_radius: BorderRadius::all(Val::Px(BUTTON_RADIUS_PX)),
+                    min_height: Val::Px(FIELD_HEIGHT_PX),
                     ..base
                 },
                 BackgroundColor(palette::WELL),
@@ -1075,6 +1104,8 @@ pub struct PanelOut<'w> {
     changed: ResMut<'w, OptionsAsk>,
     picked: ResMut<'w, TargetAsk>,
     open: ResMut<'w, OpenAsk>,
+    look: ResMut<'w, LookAsk>,
+    lines: ResMut<'w, LinesAsk>,
 }
 
 impl PanelOut<'_> {
@@ -1098,6 +1129,13 @@ impl PanelOut<'_> {
         if asks.target.is_some() {
             self.picked.0 = asks.target;
         }
+        if asks.look.is_some() {
+            self.look.0 = asks.look;
+        }
+        if !asks.run.is_empty() || asks.bar.is_some() {
+            self.lines.run.extend(asks.run);
+            self.lines.bar = asks.bar;
+        }
     }
 }
 
@@ -1109,6 +1147,30 @@ pub struct TargetAsk(Option<u32>);
 
 #[derive(Resource, Debug, Default)]
 pub struct OpenAsk(Option<WindowKey>);
+
+#[derive(Resource, Debug, Default)]
+pub struct LookAsk(pub Option<u32>);
+
+#[derive(Resource, Debug, Default)]
+pub struct LinesAsk {
+    run: Vec<String>,
+    bar: Option<(usize, String)>,
+}
+
+/// Runs the command lines of the windows.
+pub fn run_lines_system(mut asks: ResMut<LinesAsk>, mut commander: Commander) {
+    if asks.run.is_empty() && asks.bar.is_none() {
+        return;
+    }
+    for line in asks.run.drain(..) {
+        commander.run(&line);
+    }
+    if let Some((slot, line)) = asks.bar.take() {
+        if let Some(place) = commander.bar.slots.get_mut(slot) {
+            *place = Some(SlotAction::Command(line));
+        }
+    }
+}
 
 fn take_asks_system(
     mut changed: ResMut<OptionsAsk>,
@@ -1289,6 +1351,8 @@ impl Plugin for PanelKitPlugin {
         app.init_resource::<OptionsAsk>()
             .init_resource::<TargetAsk>()
             .init_resource::<OpenAsk>()
+            .init_resource::<LookAsk>()
+            .init_resource::<LinesAsk>()
             .add_systems(
                 Update,
                 (
