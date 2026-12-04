@@ -29,11 +29,11 @@ pub use codec::{
     build_subpacket_bazaar_exit, build_subpacket_bazaar_list, build_subpacket_buffcancel,
     build_subpacket_camp, build_subpacket_emote_list_req, build_subpacket_equip_inspect,
     build_subpacket_equip_set, build_subpacket_fishing, build_subpacket_item_move,
-    build_subpacket_item_stack, build_subpacket_item_use, build_subpacket_motion,
-    build_subpacket_myroom_job, build_subpacket_pbx, build_subpacket_reqlogout,
-    build_subpacket_reqsubmapnum, build_subpacket_shop_buy, build_subpacket_shop_sell_req,
-    build_subpacket_shop_sell_set, build_subpacket_tracking_end, build_subpacket_tracking_list,
-    build_subpacket_tracking_start, log_action_sent,
+    build_subpacket_item_stack, build_subpacket_item_transfer, build_subpacket_item_use,
+    build_subpacket_motion, build_subpacket_myroom_job, build_subpacket_pbx,
+    build_subpacket_reqlogout, build_subpacket_reqsubmapnum, build_subpacket_shop_buy,
+    build_subpacket_shop_sell_req, build_subpacket_shop_sell_set, build_subpacket_tracking_end,
+    build_subpacket_tracking_list, build_subpacket_tracking_start, log_action_sent,
 };
 
 struct NpcNameResolver {
@@ -1360,7 +1360,7 @@ fn handle_sub_packet(
                 // first; wire only as fallback for ids the DAT does not cover.
                 // ffxi-dat/src/npc_names.rs
                 let name = if op == s2c::CHAR_NPC {
-                    ffxi_vocab::era::monster_name(head.unique_no)
+                    ffxi_vocab::era::entity_name(head.unique_no)
                         .or_else(|| npc_name_resolver.lookup(head.unique_no))
                         .map(str::to_string)
                         .or(wire_name)
@@ -4370,6 +4370,28 @@ async fn keepalive_loop(
                             tracing::warn!(error = %e, "use_item send failed");
                             let _ = event_tx.send(AgentEvent::Error {
                                 message: format!("use_item send: {e}"),
+                            });
+                        }
+                    }
+                    Some(AgentCommand::GiveToNpc {
+                        target_id,
+                        target_index,
+                        stacks,
+                    }) => {
+                        let payload = build_subpacket_item_transfer(
+                            sub_seq,
+                            target_id,
+                            target_index,
+                            &stacks,
+                        );
+                        sub_seq = sub_seq.wrapping_add(1);
+                        if let Err(e) = map
+                            .send_encrypted(&payload, datagram_header_id(sub_seq), server_last_seq)
+                            .await
+                        {
+                            tracing::warn!(error = %e, "item_transfer send failed");
+                            let _ = event_tx.send(AgentEvent::Error {
+                                message: format!("give send: {e}"),
                             });
                         }
                     }

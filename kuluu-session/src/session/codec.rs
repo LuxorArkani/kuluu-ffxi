@@ -33,6 +33,39 @@ pub fn build_subpacket_shop_buy(sync: u16, qty: u32, shop_no: u16, shop_index: u
     buf
 }
 
+// GP_CLI_COMMAND_ITEM_TRANSFER, vendor/server/src/map/packets/c2s/0x036_item_transfer.h:
+// UniqueNo u32, ItemNumTbl u32[10], PropertyItemIndexTbl u8[10], ActIndex u16, ItemNum u8,
+// padding u8[3]. ItemNum is the count of the places that are in use.
+pub fn build_subpacket_item_transfer(
+    sync: u16,
+    unique_no: u32,
+    act_index: u16,
+    stacks: &[crate::state::TradeStack],
+) -> Vec<u8> {
+    const WORDS: u16 = 16;
+    const QUANTITIES: usize = 8;
+    const INDEXES: usize = 48;
+    const ACT_INDEX: usize = 58;
+    const COUNT: usize = 60;
+    const GIL_PLACES: usize = 1;
+    let mut buf = vec![0u8; usize::from(WORDS) * 4];
+    buf[0..4].copy_from_slice(&build_subpacket_header(
+        ffxi_proto::map::c2s::ITEM_TRANSFER,
+        WORDS,
+        sync,
+    ));
+    buf[4..8].copy_from_slice(&unique_no.to_le_bytes());
+    let used = stacks.len().min(crate::state::NPC_TRADE_ITEMS + GIL_PLACES);
+    for (place, stack) in stacks[..used].iter().enumerate() {
+        let at = QUANTITIES + place * 4;
+        buf[at..at + 4].copy_from_slice(&stack.quantity.to_le_bytes());
+        buf[INDEXES + place] = stack.index;
+    }
+    buf[ACT_INDEX..ACT_INDEX + 2].copy_from_slice(&act_index.to_le_bytes());
+    buf[COUNT] = used as u8;
+    buf
+}
+
 // GP_CLI_COMMAND_SHOP_SELL_REQ, vendor/server/src/map/packets/c2s/0x084_shop_sell_req.h:
 // ItemNum u32, ItemNo u16, ItemIndex u8, padding u8. The server appraises the item in
 // that LOC_INVENTORY slot, clamps ItemNum to the held quantity, parks it in the shop

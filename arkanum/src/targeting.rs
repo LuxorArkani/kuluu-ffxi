@@ -54,7 +54,7 @@ pub struct ClickState {
     last_left: Option<(u32, f64)>,
 }
 
-fn distance(a: kuluu_snapshot::Vec3, b: kuluu_snapshot::Vec3) -> f32 {
+pub fn distance(a: kuluu_snapshot::Vec3, b: kuluu_snapshot::Vec3) -> f32 {
     let (dx, dy, dz) = (a.x - b.x, a.y - b.y, a.z - b.z);
     (dx * dx + dy * dy + dz * dz).sqrt()
 }

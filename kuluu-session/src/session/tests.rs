@@ -3916,6 +3916,28 @@ fn shop_sell_req_packet_layout_matches_server_struct() {
 }
 
 #[test]
+fn item_transfer_packet_layout_matches_server_struct() {
+    let stacks = [
+        crate::state::TradeStack {
+            index: 0,
+            quantity: 500_000,
+        },
+        crate::state::TradeStack {
+            index: 7,
+            quantity: 2,
+        },
+    ];
+    let buf = build_subpacket_item_transfer(1, 0x0102_0304, 0x0506, &stacks);
+    assert_eq!(buf.len(), 64, "header (4) + body (60)");
+    assert_eq!(&buf[4..8], &[4, 3, 2, 1], "UniqueNo");
+    assert_eq!(&buf[8..12], &500_000u32.to_le_bytes(), "ItemNumTbl[0]");
+    assert_eq!(&buf[12..16], &2u32.to_le_bytes(), "ItemNumTbl[1]");
+    assert_eq!(&buf[48..51], &[0, 7, 0], "PropertyItemIndexTbl");
+    assert_eq!(&buf[58..60], &[6, 5], "ActIndex");
+    assert_eq!(buf[60], 2, "ItemNum");
+}
+
+#[test]
 fn shop_sell_set_packet_layout_matches_server_struct() {
     let buf = build_subpacket_shop_sell_set(0xBEEF);
     assert_eq!(buf.len(), 8, "header (4) + body (4)");

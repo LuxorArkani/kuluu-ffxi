@@ -53,6 +53,10 @@ pub mod c2s {
 
     pub const CHAT: u16 = 0x0B5;
 
+    // GP_CLI_COMMAND_ITEM_TRANSFER, vendor/server/src/map/packets/c2s/0x036_item_transfer.h.
+    // The items and the gil that the player gives to an NPC.
+    pub const ITEM_TRANSFER: u16 = 0x036;
+
     pub const SHOP_BUY: u16 = 0x083;
 
     // GP_CLI_COMMAND_SHOP_SELL_REQ, vendor/server/src/map/packets/c2s/0x084_shop_sell_req.h.

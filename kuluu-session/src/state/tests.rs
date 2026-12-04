@@ -2463,6 +2463,7 @@ fn _agentcommand_is_additive_only(x: &AgentCommand) {
         AgentCommand::PathTo { .. } => (),
         AgentCommand::Cancel { .. } => (),
         AgentCommand::UseItem { .. } => (),
+        AgentCommand::GiveToNpc { .. } => (),
         AgentCommand::Equip { .. } => (),
         AgentCommand::StackInventory { .. } => (),
         AgentCommand::DeliveryBox { .. } => (),

@@ -27,6 +27,7 @@ mod sheet;
 mod shop;
 mod target_frame;
 mod targeting;
+mod trade;
 mod ui;
 
 use std::sync::Arc;
@@ -187,6 +188,7 @@ fn main() -> Result<()> {
         .init_resource::<dialogue::Dialogue>()
         .init_resource::<shop::ShopUi>()
         .init_resource::<bag::BagUi>()
+        .init_resource::<trade::TradeUi>()
         .init_resource::<map::MapUi>()
         .init_resource::<party::PlayerMenu>()
         .init_resource::<defeat::DefeatUi>()
@@ -255,6 +257,14 @@ fn main() -> Result<()> {
             .chain()
             .run_if(in_world)
             .after(ui::pointer_on_ui_system)
+            .before(targeting::click_system),
+    );
+    app.add_systems(
+        Update,
+        (trade::trade_input_system, trade::update_trade)
+            .chain()
+            .run_if(in_world)
+            .after(bag::bag_input_system)
             .before(targeting::click_system),
     );
     app.add_systems(

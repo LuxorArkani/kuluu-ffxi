@@ -72,9 +72,9 @@ pub fn equipment_jobs(item: u16) -> Option<u32> {
     Some(ERA_EQUIPMENT_JOBS[index].1)
 }
 
-/// The name of a monster of the era versions of Dynamis and Limbus. The game files have a
-/// different name for its id. None when the era is off.
-pub fn monster_name(id: u32) -> Option<&'static str> {
+/// The name of a monster or an NPC of the era versions of Dynamis and Limbus. The game files have
+/// a different name for its id. None when the era is off.
+pub fn entity_name(id: u32) -> Option<&'static str> {
     if !is_level_75_era() {
         return None;
     }
@@ -127,6 +127,6 @@ mod tests {
         );
         assert!(ERA_NAMES.is_sorted_by_key(|row| row.0));
         assert!(ERA_EQUIPMENT_JOBS.is_sorted_by_key(|row| row.0));
-        assert!(monster_name(FIRST_MONSTER_OF_DYNAMIS_SAN_DORIA).is_none());
+        assert!(entity_name(FIRST_MONSTER_OF_DYNAMIS_SAN_DORIA).is_none());
     }
 }

@@ -7,6 +7,8 @@
 //! equipment slot shows which bag items go in that slot. The temporary items
 //! come after the items of the bag, with a bright edge. With companions in the
 //! world, the foot has a button for each one that gives it the selected item.
+//! When the target is an NPC that is near, the foot can put the selected item in the offer for that
+//! NPC (see `trade`).
 
 use bevy::prelude::*;
 use ffxi_proto::map::container::{LOC_INVENTORY, LOC_TEMPITEMS};
@@ -29,6 +31,7 @@ use kuluu_snapshot::{InventoryItem, SceneSnapshot};
 
 use crate::companions::give_targets;
 use crate::targeting::Notice;
+use crate::trade::{self, TradeUi};
 use crate::ui::{palette, Movable, TextFocus, UiBlock, UnderPointer};
 
 const WINDOW_PAD_PX: f32 = 10.0;
@@ -38,12 +41,12 @@ const WINDOW_RADIUS_PX: f32 = 6.0;
 const WINDOW_HOME: Vec2 = Vec2::new(-40.0, -200.0);
 const HALF_PERCENT: f32 = 50.0;
 const TITLE_FONT_PX: f32 = 15.0;
-const TEXT_FONT_PX: f32 = 13.0;
+pub const TEXT_FONT_PX: f32 = 13.0;
 const LABEL_FONT_PX: f32 = 10.0;
-const COUNT_FONT_PX: f32 = 11.0;
-const CELL_PX: f32 = 38.0;
-const CELL_GAP_PX: f32 = 3.0;
-const CELL_BORDER_PX: f32 = 1.0;
+pub const COUNT_FONT_PX: f32 = 11.0;
+pub const CELL_PX: f32 = 38.0;
+pub const CELL_GAP_PX: f32 = 3.0;
+pub const CELL_BORDER_PX: f32 = 1.0;
 const CELL_RADIUS_PX: f32 = 4.0;
 const ICON_PX: f32 = 32.0;
 const BAG_COLUMNS: usize = 10;
@@ -56,14 +59,14 @@ const PANE_GAP_PX: f32 = 12.0;
 const DETAIL_HEIGHT_PX: f32 = 104.0;
 const DETAIL_PAD_PX: f32 = 8.0;
 const FOOT_HEIGHT_PX: f32 = 28.0;
-const BUTTON_PAD_X_PX: f32 = 10.0;
-const BUTTON_PAD_Y_PX: f32 = 4.0;
+pub const BUTTON_PAD_X_PX: f32 = 10.0;
+pub const BUTTON_PAD_Y_PX: f32 = 4.0;
 const BUTTON_GAP_PX: f32 = 4.0;
-const BUTTON_RADIUS_PX: f32 = 4.0;
+pub const BUTTON_RADIUS_PX: f32 = 4.0;
 const TOGGLE_EDGE_PX: f32 = 16.0;
-const BUTTON_IDLE: Color = Color::srgba(1.0, 1.0, 1.0, 0.08);
-const BUTTON_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.18);
-const CELL_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.14);
+pub const BUTTON_IDLE: Color = Color::srgba(1.0, 1.0, 1.0, 0.08);
+pub const BUTTON_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.18);
+pub const CELL_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.14);
 const CELL_PICKED: Color = Color::srgba(0.71, 0.64, 0.48, 0.35);
 /// The icon of a bag item that does not go in the selected equipment slot.
 const ICON_DIM: Color = Color::srgba(1.0, 1.0, 1.0, 0.22);
@@ -109,6 +112,10 @@ pub enum BagButton {
     DropNo,
     /// Give the selected item to one companion.
     Give(usize),
+    /// Put one of the selected item in the offer for the NPC.
+    OfferOne,
+    /// Put all of the selected stack in the offer for the NPC.
+    OfferAll,
 }
 
 #[derive(Component)]
@@ -174,7 +181,7 @@ fn grid_node(columns: usize, cell_px: f32) -> Node {
     }
 }
 
-fn cell_node(size_px: f32) -> Node {
+pub fn cell_node(size_px: f32) -> Node {
     Node {
         width: Val::Px(size_px),
         height: Val::Px(size_px),
@@ -187,7 +194,7 @@ fn cell_node(size_px: f32) -> Node {
     }
 }
 
-fn icon_node() -> Node {
+pub fn icon_node() -> Node {
     Node {
         width: Val::Px(ICON_PX),
         height: Val::Px(ICON_PX),
@@ -376,6 +383,7 @@ pub fn spawn_bag(mut commands: Commands) {
                         Pickable::IGNORE,
                     ));
                 });
+            trade::spawn_trade(window);
             window
                 .spawn((
                     Node {
@@ -401,6 +409,8 @@ pub fn spawn_bag(mut commands: Commands) {
                         Pickable::IGNORE,
                     ));
                     foot.spawn(button(BagButton::Primary, USE_LABEL));
+                    foot.spawn(button(BagButton::OfferOne, "Offer one"));
+                    foot.spawn(button(BagButton::OfferAll, "Offer all"));
                     foot.spawn(button(BagButton::Drop, "Drop"));
                     foot.spawn(button(BagButton::DropYes, "Yes, drop it"));
                     foot.spawn(button(BagButton::DropNo, "No"));
@@ -605,6 +615,7 @@ pub fn bag_input_system(
     mut ui: ResMut<BagUi>,
     mut focus: ResMut<TextFocus>,
     mut notice: ResMut<Notice>,
+    mut trade: ResMut<TradeUi>,
 ) {
     let snap = &scene.snapshot;
     let left =
@@ -715,6 +726,20 @@ pub fn bag_input_system(
                     }
                     next.item = None;
                 }
+                BagButton::OfferOne | BagButton::OfferAll => {
+                    if let Some(item) = picked_item(snap, &next) {
+                        let quantity = if kind == BagButton::OfferOne {
+                            1
+                        } else {
+                            item.quantity
+                        };
+                        trade.add(&item, quantity);
+                        // A part stack stays selected, so the next press adds one more.
+                        if quantity == item.quantity {
+                            next.item = None;
+                        }
+                    }
+                }
                 BagButton::Drop => next.confirm_drop = next.item.is_some(),
                 BagButton::DropNo => next.confirm_drop = false,
                 BagButton::DropYes => {
@@ -743,6 +768,8 @@ struct Foot {
     primary: Option<&'static str>,
     drop: bool,
     confirm: bool,
+    offer_one: bool,
+    offer_all: bool,
 }
 
 fn foot(snap: &SceneSnapshot, ui: &BagUi, target: Option<u32>) -> Foot {
@@ -757,6 +784,8 @@ fn foot(snap: &SceneSnapshot, ui: &BagUi, target: Option<u32>) -> Foot {
             primary: None,
             drop: false,
             confirm: true,
+            offer_one: false,
+            offer_all: false,
         };
     }
     let (line, primary) = match offer(snap, ui, target) {
@@ -765,21 +794,25 @@ fn foot(snap: &SceneSnapshot, ui: &BagUi, target: Option<u32>) -> Foot {
         Offer::Nothing if item.is_some() || ui.slot.is_some() => (String::new(), None),
         Offer::Nothing => (FOOT_HINT.to_string(), None),
     };
+    let offered =
+        item.filter(|item| trade::can_offer(item) && trade::receiver(snap, target).is_some());
     Foot {
         line,
         primary,
         drop: item.is_some_and(|item| !item.locked && !is_temporary(&item)),
         confirm: false,
+        offer_one: offered.is_some(),
+        offer_all: offered.is_some_and(|item| item.quantity > 1),
     }
 }
 
-fn set_text(text: &mut Text, value: String) {
+pub fn set_text(text: &mut Text, value: String) {
     if text.0 != value {
         text.0 = value;
     }
 }
 
-fn set_colour(colour: &mut Color, value: Color) {
+pub fn set_colour(colour: &mut Color, value: Color) {
     if *colour != value {
         *colour = value;
     }
@@ -792,7 +825,7 @@ fn set_edge(edge: &mut BorderColor, value: Color) {
     }
 }
 
-fn set_display(node: &mut Node, visible: bool) {
+pub fn set_display(node: &mut Node, visible: bool) {
     let display = if visible {
         Display::Flex
     } else {
@@ -803,7 +836,7 @@ fn set_display(node: &mut Node, visible: bool) {
     }
 }
 
-fn set_icon(image: &mut ImageNode, handle: Option<Handle<Image>>, tint: Color) {
+pub fn set_icon(image: &mut ImageNode, handle: Option<Handle<Image>>, tint: Color) {
     let wanted = if handle.is_some() { tint } else { Color::NONE };
     set_colour(&mut image.color, wanted);
     if let Some(handle) = handle {
@@ -894,6 +927,8 @@ pub fn update_bag(
             BagButton::Drop => foot.drop,
             BagButton::DropYes | BagButton::DropNo => foot.confirm,
             BagButton::Give(index) => offers.get(*index).is_some(),
+            BagButton::OfferOne => foot.offer_one,
+            BagButton::OfferAll => foot.offer_all,
         };
         set_display(&mut node, visible);
     }

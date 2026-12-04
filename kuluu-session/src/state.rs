@@ -3748,6 +3748,16 @@ pub fn apply_ground_height_correction(
     true
 }
 
+/// The places for items in a trade with an NPC. The gil has a place of its own.
+pub const NPC_TRADE_ITEMS: usize = 8;
+
+/// A part of a trade with an NPC: a place in the main bag and how many of it. Place 0 is the gil.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TradeStack {
+    pub index: u8,
+    pub quantity: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum AgentCommand {
@@ -3995,6 +4005,14 @@ pub enum AgentCommand {
         item_no: u32,
         target_id: u32,
         target_index: u16,
+    },
+
+    /// Give items and gil of the main bag to an NPC. The server sends the items back when the
+    /// NPC does not want them. See GP_CLI_COMMAND_ITEM_TRANSFER (0x036).
+    GiveToNpc {
+        target_id: u32,
+        target_index: u16,
+        stacks: Vec<TradeStack>,
     },
 
     Equip {
