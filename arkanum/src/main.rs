@@ -45,6 +45,7 @@ mod sheet;
 mod shop;
 mod storage;
 mod strip;
+mod sync;
 mod target_frame;
 mod targeting;
 mod texts;
@@ -224,6 +225,7 @@ fn main() -> Result<()> {
         panel::PanelPlugin::<friends::FriendsUi>::default(),
         panel::PanelPlugin::<sets::SetsUi>::default(),
     ));
+    app.add_plugins(panel::PanelPlugin::<sync::SyncUi>::default());
     // The click rules of Arkanum take the place of the click system of the engine.
     app.insert_resource(kuluu_render::picking::WorldPickingEnabled(false))
         .init_resource::<targeting::Notice>()

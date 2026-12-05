@@ -58,6 +58,8 @@ enum Act {
     Befriend,
     MakeLeader,
     Kick,
+    /// Opens the level sync window.
+    LevelSync,
     Leave,
 }
 
@@ -70,6 +72,7 @@ impl Act {
             Act::Befriend => "Ask to be a friend",
             Act::MakeLeader => "Make party leader",
             Act::Kick => "Remove from party",
+            Act::LevelSync => "Level sync...",
             Act::Leave => "Leave the party",
         }
     }
@@ -249,7 +252,9 @@ fn entries(snap: &SceneSnapshot, id: u32) -> Vec<Act> {
     if Some(id) == snap.self_char_id {
         // The last member of a party is its leader. The server lets that member join no other
         // party before it leaves.
-        return if in_party || leads(snap) {
+        return if in_party {
+            vec![Act::LevelSync, Act::Leave]
+        } else if leads(snap) {
             vec![Act::Leave]
         } else {
             vec![]
@@ -324,7 +329,7 @@ fn command(snap: &SceneSnapshot, act: Act, subject: &Subject) -> Option<AgentCom
                 },
             })
         }
-        Act::Tell => return None,
+        Act::Tell | Act::LevelSync => return None,
     };
     Some(AgentCommand::Party { op })
 }
@@ -355,6 +360,7 @@ pub fn party_input_system(
     mut menu: ResMut<PlayerMenu>,
     mut chat: ResMut<Chat>,
     mut focus: ResMut<TextFocus>,
+    mut open: ResMut<crate::panel::OpenAsk>,
 ) {
     let snap = &scene.snapshot;
     let mut next = menu.clone();
@@ -404,6 +410,9 @@ pub fn party_input_system(
                 None if act == Act::Tell => {
                     chat.input = format!("/tell {} ", subject.name);
                     focus.active = true;
+                }
+                None if act == Act::LevelSync => {
+                    open.0 = Some(crate::options::WindowKey::Sync);
                 }
                 None => {}
             }
@@ -576,7 +585,7 @@ mod tests {
             vec![Act::Tell, Act::Befriend, Act::MakeLeader, Act::Kick]
         );
         assert_eq!(entries(&leader, STRANGER).first(), Some(&Act::Invite));
-        assert_eq!(entries(&leader, OWN), vec![Act::Leave]);
+        assert_eq!(entries(&leader, OWN), vec![Act::LevelSync, Act::Leave]);
         let mut last = leader.clone();
         last.party.retain(|member| member.id == OWN);
         assert_eq!(entries(&last, OWN), vec![Act::Leave]);

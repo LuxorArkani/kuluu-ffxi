@@ -469,6 +469,11 @@ pub enum PartyOp {
     AnswerInvite {
         accept: bool,
     },
+    /// The level sync of the game: each member goes down to the level of this member.
+    LevelSync {
+        name: String,
+    },
+    EndLevelSync,
 }
 
 pub(crate) fn unix_now_secs() -> u32 {

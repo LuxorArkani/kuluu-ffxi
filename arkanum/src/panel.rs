@@ -1149,7 +1149,7 @@ pub struct OptionsAsk(Option<Options>);
 pub struct TargetAsk(Option<u32>);
 
 #[derive(Resource, Debug, Default)]
-pub struct OpenAsk(Option<WindowKey>);
+pub struct OpenAsk(pub Option<WindowKey>);
 
 #[derive(Resource, Debug, Default)]
 pub struct LookAsk(pub Option<u32>);

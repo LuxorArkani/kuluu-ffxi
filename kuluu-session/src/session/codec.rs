@@ -718,6 +718,8 @@ pub(crate) fn build_subpacket_party(sync: u16, op: &crate::state::PartyOp) -> Ve
     const WORD_LEN: usize = 4;
     const KIND_PARTY: u8 = 0;
     const CHANGE_SET_PARTY_LEADER: u8 = 0;
+    const CHANGE_SET_LEVEL_SYNC: u8 = 6;
+    const CHANGE_END_LEVEL_SYNC: u8 = 7;
     const ANSWER_ACCEPT: u8 = 1;
     const ANSWER_DECLINE: u8 = 0;
     const KICK_NAME_OFFSET: usize = 12;
@@ -738,6 +740,13 @@ pub(crate) fn build_subpacket_party(sync: u16, op: &crate::state::PartyOp) -> Ve
         let bytes = name.as_bytes();
         let n = bytes.len().min(max);
         buf[at..at + n].copy_from_slice(&bytes[..n]);
+    };
+    let change = |name: &str, kind: u8| {
+        let mut buf = packet(c2s::GROUP_CHANGE2, LEADER_NAME_LEN + 2);
+        put_name(&mut buf, LEADER_NAME_OFFSET, LEADER_NAME_LEN, name);
+        buf[LEADER_KIND_OFFSET] = KIND_PARTY;
+        buf[LEADER_CHANGE_OFFSET] = kind;
+        buf
     };
     match op {
         PartyOp::Invite {
@@ -761,13 +770,9 @@ pub(crate) fn build_subpacket_party(sync: u16, op: &crate::state::PartyOp) -> Ve
             put_name(&mut buf, KICK_NAME_OFFSET, KICK_NAME_LEN, name);
             buf
         }
-        PartyOp::MakeLeader { name } => {
-            let mut buf = packet(c2s::GROUP_CHANGE2, LEADER_NAME_LEN + 2);
-            put_name(&mut buf, LEADER_NAME_OFFSET, LEADER_NAME_LEN, name);
-            buf[LEADER_KIND_OFFSET] = KIND_PARTY;
-            buf[LEADER_CHANGE_OFFSET] = CHANGE_SET_PARTY_LEADER;
-            buf
-        }
+        PartyOp::MakeLeader { name } => change(name, CHANGE_SET_PARTY_LEADER),
+        PartyOp::LevelSync { name } => change(name, CHANGE_SET_LEVEL_SYNC),
+        PartyOp::EndLevelSync => change("", CHANGE_END_LEVEL_SYNC),
         PartyOp::AnswerInvite { accept } => {
             let mut buf = packet(c2s::GROUP_SOLICIT_RES, 4);
             buf[4] = if *accept {
@@ -1228,5 +1233,23 @@ mod tests {
         assert_auc_frame(&buf, 0x0042, decode::AuctionCommand::WorkCheck);
         assert_eq!(buf[AUC_WORK_INDEX_OFFSET] as i8, AUCTION_WORK_INDEX_NONE);
         assert_eq!(&buf[8..20], &[0u8; 12], "GP_AUC_PARAM unused");
+    }
+
+    #[test]
+    fn level_sync_layout_matches_server_struct() {
+        let buf = build_subpacket_party(
+            3,
+            &crate::state::PartyOp::LevelSync {
+                name: "Arkone".into(),
+            },
+        );
+        assert_eq!(buf.len(), 24);
+        assert_eq!(u16::from_le_bytes([buf[0], buf[1]]) & 0x1ff, 0x077);
+        assert_eq!(&buf[4..10], b"Arkone");
+        assert_eq!(buf[10], 0);
+        assert_eq!((buf[20], buf[21]), (0, 6));
+        let end = build_subpacket_party(3, &crate::state::PartyOp::EndLevelSync);
+        assert_eq!(&end[4..20], &[0u8; 16]);
+        assert_eq!((end[20], end[21]), (0, 7));
     }
 }

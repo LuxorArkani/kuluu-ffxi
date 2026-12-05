@@ -47,6 +47,8 @@ pub enum WindowKey {
     Friends,
     /// The notorious monsters.
     Hunts,
+    /// The level sync of the party.
+    Sync,
     /// The details of an enemy.
     Enemy,
     /// The list of all the windows.
@@ -55,7 +57,7 @@ pub enum WindowKey {
 }
 
 impl WindowKey {
-    pub const EACH: [WindowKey; 20] = [
+    pub const EACH: [WindowKey; 21] = [
         WindowKey::Bag,
         WindowKey::Spells,
         WindowKey::Character,
@@ -73,6 +75,7 @@ impl WindowKey {
         WindowKey::Quests,
         WindowKey::Friends,
         WindowKey::Hunts,
+        WindowKey::Sync,
         WindowKey::Enemy,
         WindowKey::Windows,
         WindowKey::Settings,
@@ -98,6 +101,7 @@ impl WindowKey {
             WindowKey::Quests => "quests",
             WindowKey::Friends => "friends",
             WindowKey::Hunts => "hunts",
+            WindowKey::Sync => "level-sync",
             WindowKey::Enemy => "enemy",
             WindowKey::Windows => "windows",
             WindowKey::Settings => "settings",
@@ -123,6 +127,7 @@ impl WindowKey {
             WindowKey::Quests => "Quests and missions",
             WindowKey::Friends => "Friends",
             WindowKey::Hunts => "Notorious monsters",
+            WindowKey::Sync => "Level sync",
             WindowKey::Enemy => "Enemy details",
             WindowKey::Windows => "More",
             WindowKey::Settings => "Settings",
@@ -148,6 +153,7 @@ impl WindowKey {
             WindowKey::Quests => Some(KeyCode::KeyQ),
             WindowKey::Friends => Some(KeyCode::KeyF),
             WindowKey::Hunts => Some(KeyCode::KeyH),
+            WindowKey::Sync => None,
             WindowKey::Enemy => Some(KeyCode::KeyV),
             WindowKey::Windows => Some(KeyCode::KeyO),
             WindowKey::Settings => None,
