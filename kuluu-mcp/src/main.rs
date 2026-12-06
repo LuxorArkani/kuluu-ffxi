@@ -76,6 +76,16 @@ struct ChatParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+struct PartyParams {
+    /// "invite" (needs `target_id` and `target_index`), "accept", "decline" or "leave".
+    op: String,
+    #[serde(default)]
+    target_id: u32,
+    #[serde(default)]
+    target_index: u16,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 struct TellParams {
     to: String,
     text: String,
@@ -323,6 +333,31 @@ impl FfxiServer {
             text: p.text,
         })
         .await
+    }
+
+    #[tool(
+        description = "Party action: `op` is \"invite\" (with `target_id` and `target_index` of a player), \"accept\" or \"decline\" (the pending invite), or \"leave\"."
+    )]
+    async fn party(
+        &self,
+        Parameters(p): Parameters<PartyParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let op = match p.op.as_str() {
+            "invite" => kuluu_session::state::PartyOp::Invite {
+                target_id: p.target_id,
+                target_index: p.target_index,
+            },
+            "accept" => kuluu_session::state::PartyOp::AnswerInvite { accept: true },
+            "decline" => kuluu_session::state::PartyOp::AnswerInvite { accept: false },
+            "leave" => kuluu_session::state::PartyOp::Leave,
+            other => {
+                return Err(McpError::invalid_params(
+                    format!("unknown party op '{other}'"),
+                    None,
+                ))
+            }
+        };
+        self.send(AgentCommand::Party { op }).await
     }
 
     #[tool(
