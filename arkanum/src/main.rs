@@ -12,6 +12,7 @@ mod chat;
 mod companions;
 mod control;
 mod crafts;
+mod creation;
 mod defeat;
 mod dialogue;
 mod foe;
@@ -35,6 +36,7 @@ mod orders;
 mod panel;
 mod party;
 mod portrait;
+mod preview;
 mod quest_signs;
 mod quests;
 mod rule_text;
@@ -297,10 +299,12 @@ fn main() -> Result<()> {
             login::login_replies_system,
             login::login_input_system,
             login::update_login,
+            preview::preview_system,
         )
             .chain()
             .after(ui::pointer_on_ui_system),
     );
+    app.add_observer(preview::tag_preview_meshes);
     // The systems of the game run only while the character is in the world.
     let in_world = resource_exists::<CommandTx>;
     app.add_systems(

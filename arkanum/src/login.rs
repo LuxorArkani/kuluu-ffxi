@@ -1,9 +1,12 @@
-//! The login screen: the server, the account, and the list of characters. Tier: client-only.
+//! The login screen: the server, the account, the list of characters, and a new character.
+//! Tier: client-only.
 //!
 //! The program starts with no session. The player gives the server, the
-//! account and the password, and then selects a character. The sign-in runs on
+//! account and the password, and then selects or makes a character. The sign-in runs on
 //! the tokio runtime and gives its results to the screen through a channel.
 //! The session starts when the lobby gives the character to the map server.
+//! After a new character, the screen signs in again, as the server wants a new lobby
+//! connection before that character can enter the world.
 //! The screen keeps the server and the account for the next time, and it does
 //! not keep the password.
 
@@ -15,16 +18,24 @@ use bevy::prelude::*;
 use kuluu::view_native::bridge::NativeSource;
 use kuluu::view_native::input::CommandTx;
 use kuluu_render::hud::style::text_font;
-use kuluu_session::lobby_client::CharSlot;
+use kuluu_session::lobby_client::{CharCreateSpec, CharSlot};
 use kuluu_session::reactor::ReactorConfig;
 use kuluu_session::{
     auth_client, lobby_client, session, spawn_session_with_reactor, SessionHandle,
 };
 
+use crate::creation::{creation_failure, Creation, Pick};
 use crate::library::ServerEvents;
 use crate::ui::{palette, UiBlock, UnderPointer};
 
 const PANEL_WIDTH_PX: f32 = 380.0;
+/// The panel is wider for the choices and the picture of a new character.
+const CREATION_WIDTH_PX: f32 = 860.0;
+const PICK_LABEL_PX: f32 = 64.0;
+const PICK_GAP_PX: f32 = 4.0;
+const PICK_FONT_PX: f32 = 13.0;
+const PICK_PAD_PX: f32 = 6.0;
+const RACE_BASIS_PERCENT: f32 = 23.0;
 const PANEL_PAD_PX: f32 = 22.0;
 const PANEL_GAP_PX: f32 = 10.0;
 const PANEL_BORDER_PX: f32 = 1.0;
@@ -56,6 +67,7 @@ const BACKDROP: Color = Color::srgb(0.04, 0.045, 0.06);
 const FIELD_IDLE: Color = Color::srgba(1.0, 1.0, 1.0, 0.18);
 const BUTTON_IDLE: Color = Color::srgba(1.0, 1.0, 1.0, 0.08);
 const BUTTON_HOVER: Color = Color::srgba(0.71, 0.64, 0.48, 0.35);
+const BUTTON_PICKED: Color = Color::srgba(0.71, 0.64, 0.48, 0.6);
 const TITLE: &str = "Arkanum";
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -97,13 +109,25 @@ pub enum Phase {
     Characters,
     /// The lobby gives the character to the map server.
     Entering,
+    /// The player makes a new character.
+    Creating,
+    /// The server makes the new character, and the screen signs in again.
+    Registering,
     InWorld,
+}
+
+/// What the player wants from the lobby.
+enum Choice {
+    Enter(u32),
+    Create(Box<CharCreateSpec>),
 }
 
 /// What the sign-in task tells the screen.
 enum Reply {
     Characters(Vec<CharSlot>),
     Ready(Box<session::Config>),
+    /// The name of the new character, or why the server did not make it.
+    Created(Result<String, String>),
     Failed(String),
 }
 
@@ -127,7 +151,10 @@ pub struct Login {
     /// The character to enter with no click, from the command line.
     auto_character: Option<String>,
     replies: Option<Mutex<Receiver<Reply>>>,
-    choice: Option<tokio::sync::mpsc::Sender<u32>>,
+    choice: Option<tokio::sync::mpsc::Sender<Choice>>,
+    creation: Creation,
+    /// The result of the new character, until the screen signed in again.
+    created: Option<Result<String, String>>,
 }
 
 /// The line for the player when the server refuses the sign-in.
@@ -193,6 +220,11 @@ impl Login {
             auto_character: character,
             ..default()
         }
+    }
+
+    /// The race and the face byte of the new character, while the creation form is open.
+    pub fn preview_look(&self) -> Option<(u8, u8)> {
+        (self.phase.part() == Part::Creation).then(|| self.creation.look())
     }
 
     /// The command line gave the account and the password, so the sign-in starts with no click.
@@ -297,7 +329,7 @@ async fn sign_in(
     password: String,
     dat_root: Option<Arc<ffxi_dat::DatRoot>>,
     replies: Sender<Reply>,
-    mut choice: tokio::sync::mpsc::Receiver<u32>,
+    mut choice: tokio::sync::mpsc::Receiver<Choice>,
 ) {
     let address = Address::parse(&server);
     let (session_auth, loader) = match sign_in_to_account(&address, &account, &password).await {
@@ -319,8 +351,17 @@ async fn sign_in(
     };
     let _ = replies.send(Reply::Characters(handle.chars().to_vec()));
     // The player went back to the form when the channel closes.
-    let Some(char_id) = choice.recv().await else {
-        return;
+    let char_id = match choice.recv().await {
+        None => return,
+        Some(Choice::Enter(char_id)) => char_id,
+        Some(Choice::Create(spec)) => {
+            let result = match handle.create_character(&session_auth, &spec).await {
+                Ok(_) => Ok(spec.name.clone()),
+                Err(err) => Err(creation_failure(&format!("{err:#}"))),
+            };
+            let _ = replies.send(Reply::Created(result));
+            return;
+        }
     };
     let mut key3 = [0u8; KEY3_LEN];
     for (i, byte) in key3.iter_mut().enumerate() {
@@ -382,17 +423,50 @@ fn back_to_form(login: &mut Login, message: String) {
     login.choice = None;
     login.characters.clear();
     login.auto_character = None;
+    login.created = None;
     login.field = Field::Password;
 }
 
-fn enter_world(login: &mut Login, char_id: u32) {
-    let sent = login
+fn send_choice(login: &Login, choice: Choice) -> bool {
+    login
         .choice
         .as_ref()
-        .is_some_and(|choice| choice.try_send(char_id).is_ok());
-    if sent {
+        .is_some_and(|sender| sender.try_send(choice).is_ok())
+}
+
+fn enter_world(login: &mut Login, char_id: u32) {
+    if send_choice(login, Choice::Enter(char_id)) {
         login.phase = Phase::Entering;
         login.message = "Entering the world...".to_string();
+    }
+}
+
+fn create_character(login: &mut Login) {
+    if let Some(problem) = login.creation.problem() {
+        login.message = problem;
+        return;
+    }
+    if send_choice(login, Choice::Create(Box::new(login.creation.spec()))) {
+        login.phase = Phase::Registering;
+        login.message = format!("Making {}...", login.creation.name);
+    }
+}
+
+/// The part of the panel that the phase shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Form,
+    Characters,
+    Creation,
+}
+
+impl Phase {
+    fn part(self) -> Part {
+        match self {
+            Phase::Form | Phase::Connecting | Phase::InWorld => Part::Form,
+            Phase::Characters | Phase::Entering => Part::Characters,
+            Phase::Creating | Phase::Registering => Part::Creation,
+        }
     }
 }
 
@@ -413,11 +487,25 @@ pub struct FormPart;
 #[derive(Component)]
 pub struct CharactersPart;
 
+/// The part of the panel that has the choices for a new character.
+#[derive(Component)]
+pub struct CreationPart;
+
+#[derive(Component)]
+pub struct PanelBox;
+
+#[derive(Component)]
+pub struct NameText;
+
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoginButton {
     SignIn,
     Back,
     Character(usize),
+    NewCharacter,
+    Create,
+    Cancel,
+    Pick(Pick, u8),
 }
 
 #[derive(Component)]
@@ -427,13 +515,24 @@ pub struct CharacterText(usize);
 pub struct LoginMessage;
 
 fn spawn_button(parent: &mut ChildSpawnerCommands, kind: LoginButton, label: &str) {
+    let (font, pad_y, pad_x, grow) = match kind {
+        LoginButton::Pick(..) => (PICK_FONT_PX, PICK_PAD_PX, PICK_PAD_PX, 1.0),
+        _ => (BUTTON_FONT_PX, BUTTON_PAD_Y_PX, 0.0, 0.0),
+    };
+    // Eight races are two even rows of four.
+    let basis = match kind {
+        LoginButton::Pick(Pick::Race, _) => Val::Percent(RACE_BASIS_PERCENT),
+        _ => Val::Auto,
+    };
     parent
         .spawn((
             kind,
             Node {
                 justify_content: JustifyContent::Center,
-                padding: UiRect::vertical(Val::Px(BUTTON_PAD_Y_PX)),
+                padding: UiRect::axes(Val::Px(pad_x), Val::Px(pad_y)),
                 border_radius: BorderRadius::all(Val::Px(FIELD_RADIUS_PX)),
+                flex_grow: grow,
+                flex_basis: basis,
                 ..default()
             },
             BackgroundColor(BUTTON_IDLE),
@@ -441,7 +540,7 @@ fn spawn_button(parent: &mut ChildSpawnerCommands, kind: LoginButton, label: &st
         .with_children(|button| {
             let text = (
                 Text::new(label),
-                text_font(BUTTON_FONT_PX),
+                text_font(font),
                 TextColor(palette::TEXT),
                 Pickable::IGNORE,
             );
@@ -461,7 +560,132 @@ fn column() -> Node {
     }
 }
 
-pub fn spawn_login(mut commands: Commands) {
+fn label(text: &str) -> impl Bundle {
+    (
+        Text::new(text),
+        text_font(LABEL_FONT_PX),
+        TextColor(palette::MUTED),
+        Pickable::IGNORE,
+    )
+}
+
+fn input_box() -> impl Bundle {
+    (
+        Node {
+            padding: UiRect::all(Val::Px(FIELD_PAD_PX)),
+            border: UiRect::all(Val::Px(FIELD_BORDER_PX)),
+            border_radius: BorderRadius::all(Val::Px(FIELD_RADIUS_PX)),
+            ..default()
+        },
+        BackgroundColor(palette::WELL),
+        BorderColor::all(FIELD_IDLE),
+    )
+}
+
+fn row(gap: f32) -> Node {
+    Node {
+        flex_direction: FlexDirection::Row,
+        align_items: AlignItems::Center,
+        column_gap: Val::Px(gap),
+        ..default()
+    }
+}
+
+/// The name, a row of buttons for each choice, the buttons to make the character, and the
+/// picture of the character.
+fn spawn_creation(panel: &mut ChildSpawnerCommands, picture: Handle<Image>) {
+    panel
+        .spawn((
+            CreationPart,
+            Node {
+                display: Display::None,
+                align_items: AlignItems::Start,
+                ..row(PANEL_GAP_PX)
+            },
+            Pickable::IGNORE,
+        ))
+        .with_children(|both| {
+            both.spawn((
+                Node {
+                    flex_grow: 1.0,
+                    ..column()
+                },
+                Pickable::IGNORE,
+            ))
+            .with_children(spawn_choices);
+            both.spawn((
+                ImageNode::new(picture),
+                Node {
+                    width: Val::Px(crate::preview::PICTURE_WIDTH_PX as f32),
+                    height: Val::Px(crate::preview::PICTURE_HEIGHT_PX as f32),
+                    flex_shrink: 0.0,
+                    border_radius: BorderRadius::all(Val::Px(FIELD_RADIUS_PX)),
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ));
+        });
+}
+
+fn spawn_choices(part: &mut ChildSpawnerCommands) {
+    {
+        part.spawn(label("New character: name"));
+        part.spawn(input_box())
+            .insert(BorderColor::all(palette::EDGE))
+            .with_children(|input| {
+                input.spawn((
+                    NameText,
+                    Text::new(""),
+                    text_font(FIELD_FONT_PX),
+                    TextColor(palette::TEXT),
+                    Pickable::IGNORE,
+                ));
+            });
+        for pick in Pick::EACH {
+            part.spawn((row(PICK_GAP_PX), Pickable::IGNORE))
+                .with_children(|line| {
+                    line.spawn((
+                        label(pick.label()),
+                        Node {
+                            width: Val::Px(PICK_LABEL_PX),
+                            flex_shrink: 0.0,
+                            ..default()
+                        },
+                    ));
+                    line.spawn((
+                        Node {
+                            flex_grow: 1.0,
+                            flex_wrap: FlexWrap::Wrap,
+                            column_gap: Val::Px(PICK_GAP_PX),
+                            row_gap: Val::Px(PICK_GAP_PX),
+                            ..default()
+                        },
+                        Pickable::IGNORE,
+                    ))
+                    .with_children(|choices| {
+                        for (value, words) in pick.options() {
+                            spawn_button(choices, LoginButton::Pick(pick, *value), words);
+                        }
+                    });
+                });
+        }
+        part.spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(PANEL_GAP_PX),
+                ..default()
+            },
+            Pickable::IGNORE,
+        ))
+        .with_children(|buttons| {
+            spawn_button(buttons, LoginButton::Create, "Make the character");
+            spawn_button(buttons, LoginButton::Cancel, "Back");
+        });
+    }
+}
+
+pub fn spawn_login(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+    let picture = crate::preview::spawn_preview(&mut commands, &mut images);
     commands
         .spawn((
             LoginScreen,
@@ -482,6 +706,7 @@ pub fn spawn_login(mut commands: Commands) {
         .with_children(|screen| {
             screen
                 .spawn((
+                    PanelBox,
                     Node {
                         width: Val::Px(PANEL_WIDTH_PX),
                         padding: UiRect::all(Val::Px(PANEL_PAD_PX)),
@@ -516,34 +741,18 @@ pub fn spawn_login(mut commands: Commands) {
                                     Pickable::IGNORE,
                                 ))
                                 .with_children(|row| {
-                                    row.spawn((
-                                        Text::new(field.label()),
-                                        text_font(LABEL_FONT_PX),
-                                        TextColor(palette::MUTED),
-                                        Pickable::IGNORE,
-                                    ));
-                                    row.spawn((
-                                        FieldBox(field),
-                                        Node {
-                                            padding: UiRect::all(Val::Px(FIELD_PAD_PX)),
-                                            border: UiRect::all(Val::Px(FIELD_BORDER_PX)),
-                                            border_radius: BorderRadius::all(Val::Px(
-                                                FIELD_RADIUS_PX,
-                                            )),
-                                            ..default()
+                                    row.spawn(label(field.label()));
+                                    row.spawn((FieldBox(field), input_box())).with_children(
+                                        |input| {
+                                            input.spawn((
+                                                FieldText(field),
+                                                Text::new(""),
+                                                text_font(FIELD_FONT_PX),
+                                                TextColor(palette::TEXT),
+                                                Pickable::IGNORE,
+                                            ));
                                         },
-                                        BackgroundColor(palette::WELL),
-                                        BorderColor::all(FIELD_IDLE),
-                                    ))
-                                    .with_children(|input| {
-                                        input.spawn((
-                                            FieldText(field),
-                                            Text::new(""),
-                                            text_font(FIELD_FONT_PX),
-                                            TextColor(palette::TEXT),
-                                            Pickable::IGNORE,
-                                        ));
-                                    });
+                                    );
                                 });
                             }
                             spawn_button(form, LoginButton::SignIn, "Sign in");
@@ -558,17 +767,14 @@ pub fn spawn_login(mut commands: Commands) {
                             Pickable::IGNORE,
                         ))
                         .with_children(|list| {
-                            list.spawn((
-                                Text::new("Select a character"),
-                                text_font(LABEL_FONT_PX),
-                                TextColor(palette::MUTED),
-                                Pickable::IGNORE,
-                            ));
+                            list.spawn(label("Select a character"));
                             for index in 0..MAX_CHARACTERS {
                                 spawn_button(list, LoginButton::Character(index), "");
                             }
+                            spawn_button(list, LoginButton::NewCharacter, "New character");
                             spawn_button(list, LoginButton::Back, "Back");
                         });
+                    spawn_creation(panel, picture);
                     panel.spawn((
                         LoginMessage,
                         Text::new(""),
@@ -592,6 +798,7 @@ pub fn login_replies_system(
     mut commands: Commands,
     mut login: ResMut<Login>,
     runtime: Res<Runtime>,
+    files: Res<GameFiles>,
 ) {
     let reply = login
         .replies
@@ -600,12 +807,29 @@ pub fn login_replies_system(
     match reply {
         None => {}
         Some(Reply::Failed(message)) => back_to_form(&mut login, message),
+        Some(Reply::Created(result)) => {
+            login.created = Some(result);
+            start_sign_in(&mut login, &runtime, &files);
+            login.phase = Phase::Registering;
+            login.message = "Loading the characters again...".to_string();
+        }
         Some(Reply::Characters(characters)) => {
             let wanted = login.auto_character.take();
             login.characters = characters;
             login.phase = Phase::Characters;
             login.message.clear();
-            if let Some(name) = wanted {
+            if let Some(created) = login.created.take() {
+                match created {
+                    Ok(name) => {
+                        login.message = format!("{name} is ready. Select it to enter the world.");
+                        login.creation = Creation::default();
+                    }
+                    Err(problem) => {
+                        login.phase = Phase::Creating;
+                        login.message = problem;
+                    }
+                }
+            } else if let Some(name) = wanted {
                 match login.characters.iter().find(|c| c.name == name) {
                     Some(slot) => {
                         let id = slot.char_id;
@@ -653,6 +877,32 @@ fn push_char(text: &mut String, c: char) {
     }
 }
 
+/// The keys type the name of the new character.
+fn name_keys(keys: &mut MessageReader<KeyboardInput>, login: &mut Login) {
+    for key in keys.read().filter(|key| key.state.is_pressed()) {
+        match &key.logical_key {
+            Key::Enter => {
+                create_character(login);
+                break;
+            }
+            Key::Escape => {
+                login.phase = Phase::Characters;
+                login.message.clear();
+                break;
+            }
+            Key::Backspace => {
+                login.creation.name.pop();
+            }
+            Key::Character(s) => {
+                for letter in s.chars() {
+                    login.creation.type_letter(letter);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn login_input_system(
     mut keys: MessageReader<KeyboardInput>,
@@ -684,7 +934,21 @@ pub fn login_input_system(
             }
         }
         (Phase::Characters, Some(LoginButton::Back)) => back_to_form(&mut login, String::new()),
+        (Phase::Characters, Some(LoginButton::NewCharacter)) => {
+            login.phase = Phase::Creating;
+            login.message.clear();
+        }
+        (Phase::Creating, Some(LoginButton::Pick(pick, value))) => login.creation.set(pick, value),
+        (Phase::Creating, Some(LoginButton::Create)) => create_character(&mut login),
+        (Phase::Creating, Some(LoginButton::Cancel)) => {
+            login.phase = Phase::Characters;
+            login.message.clear();
+        }
         _ => {}
+    }
+    if login.phase == Phase::Creating {
+        name_keys(&mut keys, &mut login);
+        return;
     }
     if login.phase != Phase::Form {
         keys.clear();
@@ -747,11 +1011,14 @@ pub fn update_login(
         Query<&mut Node, With<FormPart>>,
         Query<&mut Node, With<CharactersPart>>,
         Query<(Entity, &LoginButton, &mut Node, &mut BackgroundColor)>,
+        Query<&mut Node, With<CreationPart>>,
+        Query<&mut Node, With<PanelBox>>,
     )>,
     mut texts: ParamSet<(
         Query<(&FieldText, &mut Text)>,
         Query<(&CharacterText, &mut Text)>,
         Query<&mut Text, With<LoginMessage>>,
+        Query<&mut Text, With<NameText>>,
     )>,
     mut boxes: Query<(&FieldBox, &mut BorderColor)>,
 ) {
@@ -761,19 +1028,36 @@ pub fn update_login(
     if login.phase == Phase::InWorld {
         return;
     }
-    let form = matches!(login.phase, Phase::Form | Phase::Connecting);
-    if let Ok(mut part) = nodes.p1().single_mut() {
-        set_display(&mut part, shown(form));
+    let part = login.phase.part();
+    if let Ok(mut node) = nodes.p1().single_mut() {
+        set_display(&mut node, shown(part == Part::Form));
     }
-    if let Ok(mut part) = nodes.p2().single_mut() {
-        set_display(&mut part, shown(!form));
+    if let Ok(mut node) = nodes.p2().single_mut() {
+        set_display(&mut node, shown(part == Part::Characters));
+    }
+    if let Ok(mut node) = nodes.p4().single_mut() {
+        set_display(&mut node, shown(part == Part::Creation));
+    }
+    if let Ok(mut node) = nodes.p5().single_mut() {
+        let width = Val::Px(if part == Part::Creation {
+            CREATION_WIDTH_PX
+        } else {
+            PANEL_WIDTH_PX
+        });
+        if node.width != width {
+            node.width = width;
+        }
     }
     for (entity, button, mut node, mut fill) in &mut nodes.p3() {
         if let LoginButton::Character(index) = button {
             set_display(&mut node, shown(*index < login.characters.len()));
         }
+        let picked = matches!(button, LoginButton::Pick(pick, value)
+            if login.creation.value(*pick) == *value);
         let wanted = if under.0.contains(&entity) {
             BUTTON_HOVER
+        } else if picked {
+            BUTTON_PICKED
         } else {
             BUTTON_IDLE
         };
@@ -814,6 +1098,14 @@ pub fn update_login(
     }
     if let Ok(mut text) = texts.p2().single_mut() {
         set_text(&mut text, login.message.clone());
+    }
+    if let Ok(mut text) = texts.p3().single_mut() {
+        let caret = if login.phase == Phase::Creating {
+            CARET
+        } else {
+            ""
+        };
+        set_text(&mut text, format!("{}{caret}", login.creation.name));
     }
 }
 
