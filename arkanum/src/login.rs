@@ -7,6 +7,8 @@
 //! The session starts when the lobby gives the character to the map server.
 //! After a new character, the screen signs in again, as the server wants a new lobby
 //! connection before that character can enter the world.
+//! A character can be deleted from the list. The screen asks first, and after the delete it
+//! signs in again for the new list.
 //! The screen keeps the server and the account for the next time, and it does
 //! not keep the password.
 
@@ -49,6 +51,7 @@ const FIELD_PAD_PX: f32 = 8.0;
 const FIELD_RADIUS_PX: f32 = 4.0;
 const FIELD_BORDER_PX: f32 = 1.0;
 const BUTTON_PAD_Y_PX: f32 = 9.0;
+const DELETE_PAD_X_PX: f32 = 12.0;
 const LABEL_GAP_PX: f32 = 3.0;
 const PERCENT_FULL: f32 = 100.0;
 /// The login screen is over each window of the game.
@@ -113,6 +116,10 @@ pub enum Phase {
     Creating,
     /// The server makes the new character, and the screen signs in again.
     Registering,
+    /// The screen asks whether to delete the character.
+    Confirming,
+    /// The server deletes the character, and the screen signs in again.
+    Deleting,
     InWorld,
 }
 
@@ -120,6 +127,7 @@ pub enum Phase {
 enum Choice {
     Enter(u32),
     Create(Box<CharCreateSpec>),
+    Delete(u32),
 }
 
 /// What the sign-in task tells the screen.
@@ -128,6 +136,8 @@ enum Reply {
     Ready(Box<session::Config>),
     /// The name of the new character, or why the server did not make it.
     Created(Result<String, String>),
+    /// Whether the server deleted the character, or why not.
+    Deleted(Result<(), String>),
     Failed(String),
 }
 
@@ -155,6 +165,11 @@ pub struct Login {
     creation: Creation,
     /// The result of the new character, until the screen signed in again.
     created: Option<Result<String, String>>,
+    /// The character in the list that the screen asks to delete.
+    doomed: Option<usize>,
+    /// The name of the deleted character, or why the server did not delete it, until the
+    /// screen signed in again.
+    deleted: Option<Result<String, String>>,
 }
 
 /// The line for the player when the server refuses the sign-in.
@@ -362,6 +377,14 @@ async fn sign_in(
             let _ = replies.send(Reply::Created(result));
             return;
         }
+        Some(Choice::Delete(char_id)) => {
+            let result = handle
+                .request_delete(char_id)
+                .await
+                .map_err(|err| format!("The character was not deleted: {err:#}"));
+            let _ = replies.send(Reply::Deleted(result));
+            return;
+        }
     };
     let mut key3 = [0u8; KEY3_LEN];
     for (i, byte) in key3.iter_mut().enumerate() {
@@ -424,6 +447,8 @@ fn back_to_form(login: &mut Login, message: String) {
     login.characters.clear();
     login.auto_character = None;
     login.created = None;
+    login.doomed = None;
+    login.deleted = None;
     login.field = Field::Password;
 }
 
@@ -452,19 +477,55 @@ fn create_character(login: &mut Login) {
     }
 }
 
+/// The question before a character is deleted.
+fn delete_question(name: &str) -> String {
+    format!("Delete {name} for good? Its items, jobs and progress are lost. This cannot be undone.")
+}
+
+/// The name of the character that the screen asks to delete.
+fn doomed_name(login: &Login) -> Option<String> {
+    login
+        .doomed
+        .and_then(|index| login.characters.get(index))
+        .map(|slot| slot.name.clone())
+}
+
+fn keep_character(login: &mut Login) {
+    login.phase = Phase::Characters;
+    login.doomed = None;
+    login.message.clear();
+}
+
+fn delete_character(login: &mut Login) {
+    let Some(slot) = login
+        .doomed
+        .and_then(|index| login.characters.get(index))
+        .cloned()
+    else {
+        keep_character(login);
+        return;
+    };
+    if send_choice(login, Choice::Delete(slot.char_id)) {
+        login.phase = Phase::Deleting;
+        login.message = format!("Deleting {}...", slot.name);
+    }
+}
+
 /// The part of the panel that the phase shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Part {
     Form,
     Characters,
     Creation,
+    Confirm,
 }
 
 impl Phase {
     fn part(self) -> Part {
         match self {
             Phase::Form | Phase::Connecting | Phase::InWorld => Part::Form,
-            Phase::Characters | Phase::Entering => Part::Characters,
+            Phase::Characters | Phase::Entering | Phase::Deleting => Part::Characters,
+            Phase::Confirming => Part::Confirm,
             Phase::Creating | Phase::Registering => Part::Creation,
         }
     }
@@ -487,6 +548,17 @@ pub struct FormPart;
 #[derive(Component)]
 pub struct CharactersPart;
 
+/// A character of the list and its delete button.
+#[derive(Component)]
+pub struct CharacterRow(usize);
+
+/// The part of the panel that asks before a character is deleted.
+#[derive(Component)]
+pub struct ConfirmPart;
+
+#[derive(Component)]
+pub struct ConfirmText;
+
 /// The part of the panel that has the choices for a new character.
 #[derive(Component)]
 pub struct CreationPart;
@@ -502,6 +574,10 @@ pub enum LoginButton {
     SignIn,
     Back,
     Character(usize),
+    /// Asks to delete the character of the list.
+    Delete(usize),
+    ConfirmDelete,
+    Keep,
     NewCharacter,
     Create,
     Cancel,
@@ -517,6 +593,8 @@ pub struct LoginMessage;
 fn spawn_button(parent: &mut ChildSpawnerCommands, kind: LoginButton, label: &str) {
     let (font, pad_y, pad_x, grow) = match kind {
         LoginButton::Pick(..) => (PICK_FONT_PX, PICK_PAD_PX, PICK_PAD_PX, 1.0),
+        LoginButton::Delete(_) => (PICK_FONT_PX, BUTTON_PAD_Y_PX, DELETE_PAD_X_PX, 0.0),
+        LoginButton::Character(_) => (BUTTON_FONT_PX, BUTTON_PAD_Y_PX, 0.0, 1.0),
         _ => (BUTTON_FONT_PX, BUTTON_PAD_Y_PX, 0.0, 0.0),
     };
     // Eight races are two even rows of four.
@@ -769,10 +847,41 @@ pub fn spawn_login(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
                         .with_children(|list| {
                             list.spawn(label("Select a character"));
                             for index in 0..MAX_CHARACTERS {
-                                spawn_button(list, LoginButton::Character(index), "");
+                                list.spawn((
+                                    CharacterRow(index),
+                                    Node {
+                                        align_items: AlignItems::Stretch,
+                                        ..row(PICK_GAP_PX)
+                                    },
+                                    Pickable::IGNORE,
+                                ))
+                                .with_children(|line| {
+                                    spawn_button(line, LoginButton::Character(index), "");
+                                    spawn_button(line, LoginButton::Delete(index), "Delete");
+                                });
                             }
                             spawn_button(list, LoginButton::NewCharacter, "New character");
                             spawn_button(list, LoginButton::Back, "Back");
+                        });
+                    panel
+                        .spawn((
+                            ConfirmPart,
+                            Node {
+                                display: Display::None,
+                                ..column()
+                            },
+                            Pickable::IGNORE,
+                        ))
+                        .with_children(|part| {
+                            part.spawn((
+                                ConfirmText,
+                                Text::new(""),
+                                text_font(FIELD_FONT_PX),
+                                TextColor(palette::TEXT),
+                                Pickable::IGNORE,
+                            ));
+                            spawn_button(part, LoginButton::ConfirmDelete, "Yes, delete it");
+                            spawn_button(part, LoginButton::Keep, "No, keep it");
                         });
                     spawn_creation(panel, picture);
                     panel.spawn((
@@ -813,12 +922,25 @@ pub fn login_replies_system(
             login.phase = Phase::Registering;
             login.message = "Loading the characters again...".to_string();
         }
+        Some(Reply::Deleted(result)) => {
+            let name = doomed_name(&login).unwrap_or_default();
+            login.deleted = Some(result.map(|()| name));
+            login.doomed = None;
+            start_sign_in(&mut login, &runtime, &files);
+            login.phase = Phase::Deleting;
+            login.message = "Loading the characters again...".to_string();
+        }
         Some(Reply::Characters(characters)) => {
             let wanted = login.auto_character.take();
             login.characters = characters;
             login.phase = Phase::Characters;
             login.message.clear();
-            if let Some(created) = login.created.take() {
+            if let Some(deleted) = login.deleted.take() {
+                login.message = match deleted {
+                    Ok(name) => format!("{name} was deleted."),
+                    Err(problem) => problem,
+                };
+            } else if let Some(created) = login.created.take() {
                 match created {
                     Ok(name) => {
                         login.message = format!("{name} is ready. Select it to enter the world.");
@@ -934,6 +1056,15 @@ pub fn login_input_system(
             }
         }
         (Phase::Characters, Some(LoginButton::Back)) => back_to_form(&mut login, String::new()),
+        (Phase::Characters, Some(LoginButton::Delete(index))) => {
+            if index < login.characters.len() {
+                login.doomed = Some(index);
+                login.phase = Phase::Confirming;
+                login.message.clear();
+            }
+        }
+        (Phase::Confirming, Some(LoginButton::ConfirmDelete)) => delete_character(&mut login),
+        (Phase::Confirming, Some(LoginButton::Keep)) => keep_character(&mut login),
         (Phase::Characters, Some(LoginButton::NewCharacter)) => {
             login.phase = Phase::Creating;
             login.message.clear();
@@ -948,6 +1079,15 @@ pub fn login_input_system(
     }
     if login.phase == Phase::Creating {
         name_keys(&mut keys, &mut login);
+        return;
+    }
+    if login.phase == Phase::Confirming {
+        let escape = keys
+            .read()
+            .any(|key| key.state.is_pressed() && key.logical_key == Key::Escape);
+        if escape {
+            keep_character(&mut login);
+        }
         return;
     }
     if login.phase != Phase::Form {
@@ -1013,12 +1153,15 @@ pub fn update_login(
         Query<(Entity, &LoginButton, &mut Node, &mut BackgroundColor)>,
         Query<&mut Node, With<CreationPart>>,
         Query<&mut Node, With<PanelBox>>,
+        Query<(&CharacterRow, &mut Node)>,
+        Query<&mut Node, With<ConfirmPart>>,
     )>,
     mut texts: ParamSet<(
         Query<(&FieldText, &mut Text)>,
         Query<(&CharacterText, &mut Text)>,
         Query<&mut Text, With<LoginMessage>>,
         Query<&mut Text, With<NameText>>,
+        Query<&mut Text, With<ConfirmText>>,
     )>,
     mut boxes: Query<(&FieldBox, &mut BorderColor)>,
 ) {
@@ -1038,6 +1181,12 @@ pub fn update_login(
     if let Ok(mut node) = nodes.p4().single_mut() {
         set_display(&mut node, shown(part == Part::Creation));
     }
+    if let Ok(mut node) = nodes.p7().single_mut() {
+        set_display(&mut node, shown(part == Part::Confirm));
+    }
+    for (row, mut node) in &mut nodes.p6() {
+        set_display(&mut node, shown(row.0 < login.characters.len()));
+    }
     if let Ok(mut node) = nodes.p5().single_mut() {
         let width = Val::Px(if part == Part::Creation {
             CREATION_WIDTH_PX
@@ -1048,10 +1197,7 @@ pub fn update_login(
             node.width = width;
         }
     }
-    for (entity, button, mut node, mut fill) in &mut nodes.p3() {
-        if let LoginButton::Character(index) = button {
-            set_display(&mut node, shown(*index < login.characters.len()));
-        }
+    for (entity, button, _, mut fill) in &mut nodes.p3() {
         let picked = matches!(button, LoginButton::Pick(pick, value)
             if login.creation.value(*pick) == *value);
         let wanted = if under.0.contains(&entity) {
@@ -1099,6 +1245,14 @@ pub fn update_login(
     if let Ok(mut text) = texts.p2().single_mut() {
         set_text(&mut text, login.message.clone());
     }
+    if let Ok(mut text) = texts.p4().single_mut() {
+        set_text(
+            &mut text,
+            doomed_name(&login)
+                .map(|name| delete_question(&name))
+                .unwrap_or_default(),
+        );
+    }
     if let Ok(mut text) = texts.p3().single_mut() {
         let caret = if login.phase == Phase::Creating {
             CARET
@@ -1125,6 +1279,27 @@ pub fn restart_at_login(server: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_delete_question_names_the_character_and_warns() {
+        let question = delete_question("Liraleth");
+        assert!(question.starts_with("Delete Liraleth for good?"));
+        assert!(question.contains("cannot be undone"));
+    }
+
+    #[test]
+    fn keep_and_escape_leave_the_character() {
+        let mut login = Login {
+            phase: Phase::Confirming,
+            doomed: Some(0),
+            ..default()
+        };
+        keep_character(&mut login);
+        assert_eq!(login.phase, Phase::Characters);
+        assert_eq!(login.doomed, None);
+        assert_eq!(Phase::Confirming.part(), Part::Confirm);
+        assert_eq!(Phase::Deleting.part(), Part::Characters);
+    }
 
     #[test]
     fn a_port_in_the_address_moves_the_three_login_ports() {

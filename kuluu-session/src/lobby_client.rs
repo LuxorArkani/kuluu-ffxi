@@ -399,6 +399,21 @@ impl LobbyHandle {
         Ok(self)
     }
 
+    /// Asks the server to delete a character, and reads only its answer. The list of characters
+    /// is not read again here: open the lobby again for the new list.
+    pub async fn request_delete(mut self, char_id: u32) -> Result<()> {
+        let pkt = build_delete_char(char_id, 0, &mut self.wire);
+        self.view.write_all(&pkt).await?;
+        self.view.flush().await?;
+        tracing::debug!(char_id, "lobby handle: 0x14 delete-char sent");
+        let mut answer = [0u8; 0x20];
+        self.view
+            .read_exact(&mut answer)
+            .await
+            .context("reading the 0x14 delete-char answer on the view socket")?;
+        delete_answer_result(&answer)
+    }
+
     pub async fn select(
         mut self,
         char_id: u32,
@@ -849,6 +864,22 @@ pub fn build_delete_char(content_id: u32, world_id: u32, wire: &mut LobbyWire) -
     buf
 }
 
+/// The result byte of a lobby answer: 0x03 is done, 0x04 an error with a code at 0x20.
+const DELETE_ANSWER_RESULT_OFFSET: usize = 8;
+const DELETE_ANSWER_DONE: u8 = 0x03;
+
+/// Reads the first 0x20 bytes of the answer to a delete. The server sends "IXFF" and the result
+/// 0x03 when it deletes the character, and an error message (result 0x04) when deletion is off.
+fn delete_answer_result(answer: &[u8; 0x20]) -> Result<()> {
+    if answer[4..8] != *b"IXFF" {
+        bail!("the server's answer to the delete is not a lobby answer");
+    }
+    if answer[DELETE_ANSWER_RESULT_OFFSET] != DELETE_ANSWER_DONE {
+        bail!("the server did not delete the character (deletion may be off on this server)");
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone)]
 pub struct CharCreateSpec {
     pub name: String,
@@ -1205,6 +1236,18 @@ async fn read_lpkt_next_login(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_delete_answer_is_done_only_with_result_three() {
+        let mut answer = [0u8; 0x20];
+        answer[4..8].copy_from_slice(b"IXFF");
+        answer[DELETE_ANSWER_RESULT_OFFSET] = DELETE_ANSWER_DONE;
+        assert!(delete_answer_result(&answer).is_ok());
+        // The error message of a server with deletion off.
+        answer[DELETE_ANSWER_RESULT_OFFSET] = 0x04;
+        assert!(delete_answer_result(&answer).is_err());
+        assert!(delete_answer_result(&[0u8; 0x20]).is_err());
+    }
     use crate::auth_client::LobbyAuthCode;
     use crate::lobby_wire::HEADER_IDENTIFIER_OFFSET;
     use tokio::net::TcpListener;

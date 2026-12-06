@@ -988,7 +988,8 @@ mod tests {
         body[EQUIPPED_CAUSE_OFFSET] = 4;
         body[EQUIPPED_SLOT_OFFSET] = 4;
         body[EQUIPPED_ID_OFFSET..EQUIPPED_ID_OFFSET + 4].copy_from_slice(&5u32.to_le_bytes());
-        body[EQUIPPED_ITEM_OFFSET..EQUIPPED_ITEM_OFFSET + 2].copy_from_slice(&12_552u16.to_le_bytes());
+        body[EQUIPPED_ITEM_OFFSET..EQUIPPED_ITEM_OFFSET + 2]
+            .copy_from_slice(&12_552u16.to_le_bytes());
         assert_eq!(
             decode(&body),
             Some(CompanionUpdate::Equipped {

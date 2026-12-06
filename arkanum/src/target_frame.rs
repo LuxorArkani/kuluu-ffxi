@@ -555,7 +555,12 @@ pub fn update_target_watch(
     time: Res<Time<Real>>,
     under: Res<UnderPointer>,
     mut loader: SlotIconLoader,
-    mut icons: Query<(bevy::prelude::Entity, &TargetEffectIcon, &mut ImageNode, &mut Node)>,
+    mut icons: Query<(
+        bevy::prelude::Entity,
+        &TargetEffectIcon,
+        &mut ImageNode,
+        &mut Node,
+    )>,
     mut text: Query<(&mut Text, &mut Node), (With<TargetWatchText>, Without<TargetEffectIcon>)>,
 ) {
     let document = library.get("foefx");

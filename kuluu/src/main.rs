@@ -83,6 +83,12 @@ enum Command {
         skip_intro_cs: bool,
     },
 
+    /// Delete a character of the account for good.
+    DeleteChar {
+        user: String,
+        password: String,
+        name: String,
+    },
     Play {
         user: Option<String>,
         password: Option<String>,
@@ -300,7 +306,8 @@ async fn run_command_async(args: Args, auth: auth_client::AuthClient) -> Result<
             auth.ensure_account(&user, &password).await.ok();
             let session = auth.login(&user, &password).await.context("login")?;
             let lobby =
-                lobby_client::LobbyClient::new(args.server.clone(), args.data_port, args.view_port);
+                lobby_client::LobbyClient::new(args.server.clone(), args.data_port, args.view_port)
+                    .with_tls(lobby_tls(args.xiloader_version.as_deref()));
             let spec = lobby_client::CharCreateSpec {
                 name: name.clone(),
                 race,
@@ -315,6 +322,28 @@ async fn run_command_async(args: Args, auth: auth_client::AuthClient) -> Result<
                 .await
                 .context("character creation")?;
             tracing::info!(char_name = %name, race, job, nation, skip_intro_cs, "character created");
+        }
+        Command::DeleteChar {
+            user,
+            password,
+            name,
+        } => {
+            let session = auth.login(&user, &password).await.context("login")?;
+            let lobby =
+                lobby_client::LobbyClient::new(args.server.clone(), args.data_port, args.view_port)
+                    .with_tls(lobby_tls(args.xiloader_version.as_deref()));
+            let handle = lobby.open(&session).await.context("lobby open")?;
+            let char_id = handle
+                .chars()
+                .iter()
+                .find(|slot| slot.name == name)
+                .map(|slot| slot.char_id)
+                .with_context(|| format!("the account has no character named {name}"))?;
+            handle
+                .request_delete(char_id)
+                .await
+                .context("character deletion")?;
+            tracing::info!(char_name = %name, char_id, "character deleted");
         }
         Command::Play {
             user,
@@ -613,4 +642,9 @@ fn run_model_viewer_main_thread(args: Args) -> Result<()> {
         clip,
     })
     .context("model viewer")
+}
+
+/// A server that takes loader version 3 has TLS on the lobby connections also.
+fn lobby_tls(xiloader_version: Option<&str>) -> bool {
+    auth_client::resolve_client_version(xiloader_version)[0] >= 3
 }
