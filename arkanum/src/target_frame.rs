@@ -4,12 +4,16 @@
 //! The frame is made one time. Each value changes in its place, so nothing flickers.
 
 use bevy::prelude::*;
+use kuluu::view_native::input::CommandTx;
+use kuluu_render::hud::action_bar::{SlotIcon, SlotIconLoader};
 use kuluu_render::hud::style::text_font;
 use kuluu_render::{MousePointer, SceneState, Target};
+use kuluu_session::companion::CompanionRequest;
+use kuluu_session::state::AgentCommand;
 use kuluu_snapshot::{Entity, EntityKind};
 
 use crate::foe::difficulty_words;
-use crate::library::Library;
+use crate::library::{Document, Library};
 use crate::marks::sign_of;
 use crate::panel::LookAsk;
 use crate::targeting::Notice;
@@ -34,6 +38,11 @@ const NOTICE_TOP_PX: f32 = 120.0;
 const NOTICE_FONT_PX: f32 = 14.0;
 const PERCENT_FULL: f32 = 100.0;
 const HALF_PERCENT: f32 = 50.0;
+const EFFECT_ICONS: usize = 16;
+const EFFECT_ICON_PX: f32 = 18.0;
+const EFFECT_GAP_PX: f32 = 2.0;
+/// The enmity list shows this many names.
+const HATE_LINES: usize = 4;
 
 #[derive(Component)]
 pub struct TargetFrame;
@@ -66,6 +75,107 @@ pub struct TargetLook;
 
 #[derive(Component)]
 pub struct NoticeText;
+
+/// The icon of one effect of the enemy, by its place.
+#[derive(Component)]
+pub struct TargetEffectIcon(usize);
+
+/// The name and the time of the effect under the pointer, then whom the enemy attacks and the
+/// enmity list.
+#[derive(Component)]
+pub struct TargetWatchText;
+
+/// One effect on the enemy that the client watches.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WatchedEffect {
+    pub effect: u16,
+    pub icon: u16,
+    /// The seconds that it had when the document came. 0 is no end.
+    pub seconds: f64,
+}
+
+/// What the server says about the enemy that the client watches: its effects, whom it attacks,
+/// and its enmity list. The document is "foefx", see `modules/arkanum/lua/foes.lua`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Watched {
+    pub enemy: u32,
+    /// The id and the name of the entity that the enemy attacks.
+    pub attacks: Option<(u32, String)>,
+    pub effects: Vec<WatchedEffect>,
+    /// The id, the name and the share of the enmity, the highest first.
+    pub hate: Vec<(u32, String, f64)>,
+}
+
+impl Watched {
+    pub fn read(document: &Document) -> Self {
+        let head = &document.head;
+        let attacks = (head.id(2) != 0).then(|| (head.id(2), head.text(3).to_string()));
+        let mut effects = Vec::new();
+        let mut hate = Vec::new();
+        for row in &document.rows {
+            match row.text(0) {
+                "effect" => effects.push(WatchedEffect {
+                    effect: row.whole(1) as u16,
+                    icon: row.whole(2) as u16,
+                    seconds: row.number(4),
+                }),
+                "hate" => hate.push((
+                    row.id(1),
+                    row.text(2).to_string(),
+                    row.number(3) + row.number(4),
+                )),
+                _ => {}
+            }
+        }
+        let total: f64 = hate.iter().map(|(_, _, amount)| amount).sum();
+        if total > 0.0 {
+            for entry in &mut hate {
+                entry.2 /= total;
+            }
+        }
+        Self {
+            enemy: head.id(1),
+            attacks,
+            effects,
+            hate,
+        }
+    }
+}
+
+/// The enemy that the client told the server to watch, and the character that told it.
+#[derive(Resource, Debug, Default)]
+pub struct WatchState {
+    sent: Option<(u32, Option<u32>)>,
+}
+
+/// Tells the server which enemy the target frame shows, so that the "foefx" document comes for it.
+/// After a change of control the new character tells it again.
+pub fn watch_target_system(
+    target: Res<Target>,
+    scene: Res<SceneState>,
+    library: Res<Library>,
+    cmd_tx: Option<Res<CommandTx>>,
+    mut state: ResMut<WatchState>,
+) {
+    let (Some(cmd_tx), true) = (cmd_tx, library.known) else {
+        return;
+    };
+    let snap = &scene.snapshot;
+    let enemy = target
+        .id
+        .and_then(|id| snap.entities.iter().find(|e| e.id == id))
+        .filter(|entity| entity.kind == EntityKind::Mob)
+        .map_or(0, |entity| entity.id);
+    let wanted = (enemy, snap.self_char_id);
+    if state.sent == Some(wanted) || (enemy == 0 && state.sent.is_none_or(|(id, _)| id == 0)) {
+        return;
+    }
+    state.sent = Some(wanted);
+    let request = CompanionRequest::Line {
+        text: format!("watch {enemy}"),
+    };
+    let _ = cmd_tx.0.try_send(AgentCommand::Companion { request });
+}
 
 pub fn spawn_target_frame(mut commands: Commands) {
     let home = Vec2::new(-FRAME_WIDTH_PX / 2.0, FRAME_TOP_PX);
@@ -173,11 +283,46 @@ pub fn spawn_target_frame(mut commands: Commands) {
                         Pickable::IGNORE,
                     ));
                 });
+            frame
+                .spawn((
+                    Node {
+                        flex_wrap: FlexWrap::Wrap,
+                        column_gap: Val::Px(EFFECT_GAP_PX),
+                        row_gap: Val::Px(EFFECT_GAP_PX),
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                ))
+                .with_children(|strip| {
+                    for place in 0..EFFECT_ICONS {
+                        strip.spawn((
+                            TargetEffectIcon(place),
+                            ImageNode::default(),
+                            Node {
+                                display: Display::None,
+                                width: Val::Px(EFFECT_ICON_PX),
+                                height: Val::Px(EFFECT_ICON_PX),
+                                ..default()
+                            },
+                        ));
+                    }
+                });
             frame.spawn((
                 TargetDetail,
                 Text::new(""),
                 text_font(DETAIL_FONT_PX),
                 TextColor(palette::MUTED),
+                Pickable::IGNORE,
+            ));
+            frame.spawn((
+                TargetWatchText,
+                Node {
+                    display: Display::None,
+                    ..default()
+                },
+                Text::new(""),
+                text_font(DETAIL_FONT_PX),
+                TextColor(palette::TEXT),
                 Pickable::IGNORE,
             ));
         });
@@ -377,6 +522,86 @@ pub fn update_target_foe(
     }
 }
 
+/// The text for one effect of the enemy: its name, and the time that it has left.
+fn effect_line(effect: WatchedEffect, came_at: f64, now: f64) -> String {
+    let name = ffxi_vocab::status_names::lookup(effect.icon)
+        .map_or_else(|| format!("Effect {}", effect.effect), str::to_string);
+    if effect.seconds <= 0.0 {
+        return name;
+    }
+    let left = (effect.seconds - (now - came_at)).max(0.0);
+    format!("{name}  {left:.0} s")
+}
+
+/// The lines under the frame: the effect under the pointer, whom the enemy attacks, and who has
+/// the most enmity.
+fn watch_lines(watched: &Watched, hovered: Option<String>) -> Vec<String> {
+    let mut lines: Vec<String> = hovered.into_iter().collect();
+    if let Some((_, name)) = &watched.attacks {
+        lines.push(format!("Attacks: {name}"));
+    }
+    for (place, (_, name, share)) in watched.hate.iter().take(HATE_LINES).enumerate() {
+        let percent = share * f64::from(PERCENT_FULL);
+        lines.push(format!("{}. {name}  {percent:.0}%", place + 1));
+    }
+    lines
+}
+
+/// The effects on the enemy, whom it attacks, and its enmity list, from the "foefx" document.
+#[allow(clippy::type_complexity)]
+pub fn update_target_watch(
+    target: Res<Target>,
+    library: Res<Library>,
+    time: Res<Time<Real>>,
+    under: Res<UnderPointer>,
+    mut loader: SlotIconLoader,
+    mut icons: Query<(bevy::prelude::Entity, &TargetEffectIcon, &mut ImageNode, &mut Node)>,
+    mut text: Query<(&mut Text, &mut Node), (With<TargetWatchText>, Without<TargetEffectIcon>)>,
+) {
+    let document = library.get("foefx");
+    let watched = document
+        .map(Watched::read)
+        .filter(|watched| watched.enemy != 0 && target.id == Some(watched.enemy))
+        .unwrap_or_default();
+    let came_at = document.map_or(0.0, |document| document.came_at);
+    let now = time.elapsed_secs_f64();
+    let mut hovered = None;
+    for (entity, icon, mut image, mut node) in &mut icons {
+        let effect = watched.effects.get(icon.0).copied();
+        set_display(
+            &mut node,
+            if effect.is_some() {
+                Display::Flex
+            } else {
+                Display::None
+            },
+        );
+        let Some(effect) = effect else {
+            continue;
+        };
+        if let Some(handle) = loader.image(SlotIcon::Status(effect.icon)) {
+            if image.image != handle {
+                image.image = handle;
+            }
+        }
+        if under.0.contains(&entity) {
+            hovered = Some(effect_line(effect, came_at, now));
+        }
+    }
+    if let Ok((mut text, mut node)) = text.single_mut() {
+        let lines = watch_lines(&watched, hovered);
+        set_display(
+            &mut node,
+            if lines.is_empty() {
+                Display::None
+            } else {
+                Display::Flex
+            },
+        );
+        set_text(&mut text, lines.join("\n"));
+    }
+}
+
 pub fn update_notice(
     notice: Res<Notice>,
     time: Res<Time<Real>>,
@@ -391,4 +616,35 @@ pub fn update_notice(
         String::new()
     };
     set_text(&mut text, shown);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_watch_document_gives_the_effects_the_attacked_and_the_shares_of_enmity() {
+        let document = Document::parse(
+            "foefx\t17\t4001\tEmbers\neffect\t134\t134\t1\t12\nhate\t4001\tEmbers\t300\t100\t1\nhate\t4002\tSmokey\t50\t50\t1",
+        );
+        let watched = Watched::read(&document);
+        assert_eq!(watched.enemy, 17);
+        assert_eq!(watched.attacks, Some((4001, "Embers".to_string())));
+        assert_eq!(watched.effects.len(), 1);
+        assert_eq!(watched.effects[0].icon, 134);
+        assert!((watched.effects[0].seconds - 12.0).abs() < f64::EPSILON);
+        assert_eq!(watched.hate[0].0, 4001);
+        assert!((watched.hate[0].2 - 0.8).abs() < 1e-9);
+        let lines = watch_lines(&watched, None);
+        assert_eq!(lines[0], "Attacks: Embers");
+        assert_eq!(lines[1], "1. Embers  80%");
+    }
+
+    #[test]
+    fn a_gone_enemy_has_no_rows() {
+        let watched = Watched::read(&Document::parse("foefx\t0\t0\t"));
+        assert_eq!(watched.enemy, 0);
+        assert!(watched.attacks.is_none());
+        assert!(watch_lines(&watched, None).is_empty());
+    }
 }

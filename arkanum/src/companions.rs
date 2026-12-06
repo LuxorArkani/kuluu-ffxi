@@ -73,7 +73,7 @@ const NO_ROSTER: &str = "The server did not give the characters yet.";
 const NO_PICK: &str = "Click a character to see it.";
 const NO_SHEET: &str = "The server did not give this character yet.";
 const NOT_LIVE: &str = "Bring the character along to see its attributes.";
-const DETAIL_HINT: &str = "Put the pointer on an item to see it.";
+const DETAIL_HINT: &str = "Put the pointer on an item to see it. To wear an item, click it, then click a gear slot. Right-click a gear slot to take off its item.";
 const UNKNOWN_AREA: &str = "Unknown area";
 /// The window has a row for each character of an account at most.
 const ROSTER_ROWS: usize = 16;
@@ -796,6 +796,17 @@ fn give_offers(book: &CompanionBook, ui: &CompanionsUi) -> Vec<CompanionEntry> {
     }
 }
 
+/// The words for an equip request that the server refused.
+pub(crate) fn equip_refusal(cause: u8) -> Option<&'static str> {
+    match cause {
+        0 => None,
+        1 => Some("That character is not with you."),
+        2 => Some("That character can not change its gear now."),
+        3 => Some("That is not gear that the character can wear from this bag."),
+        _ => Some("The character can not wear that item in that slot."),
+    }
+}
+
 pub(crate) fn give_refusal(cause: u8) -> Option<&'static str> {
     match cause {
         0 => None,
@@ -835,14 +846,16 @@ pub fn companions_input_system(
     time: Res<Time<Real>>,
     cmd_tx: Option<Res<CommandTx>>,
     buttons: Query<&CompanionsButton>,
-    cells: Query<&BagCell>,
+    cells: (Query<&BagCell>, Query<&GearCell>),
     mut ui: ResMut<CompanionsUi>,
     mut focus: ResMut<TextFocus>,
     mut notice: ResMut<Notice>,
     mut own: Local<Option<u32>>,
     mut seen: Local<Vec<CompanionEntry>>,
-    mut gives: Local<u32>,
+    mut answers: Local<(u32, u32)>,
 ) {
+    let (cells, gears) = cells;
+    let (gives, equips) = &mut *answers;
     let book = &scene.snapshot.companions;
     let send = |command: AgentCommand| {
         if let Some(cmd_tx) = &cmd_tx {
@@ -929,8 +942,42 @@ pub fn companions_input_system(
         next.item = None;
     }
 
+    // With an item selected, a click on a gear slot wears it there. A right click on a gear slot
+    // takes off its item. Only a character in the world can change its gear.
+    let gear_under = under.0.iter().find_map(|entity| gears.get(*entity).ok());
+    let live = picked_entry(book, &next).filter(|entry| standing(entry) != Standing::Away);
+    let right_clicked = mouse.just_released(MouseButton::Right);
+    if let (true, Some(entry), Some(gear)) = (next.open, live, gear_under) {
+        let wanted = match (clicked, right_clicked, next.item) {
+            (true, _, Some((container, slot, _))) => Some((container, slot)),
+            (_, true, _) => Some((0, 0)),
+            _ => None,
+        };
+        if let Some((container, bag_slot)) = wanted {
+            ask(CompanionRequest::Equip {
+                char_id: entry.char_id,
+                equip_slot: gear.0,
+                container,
+                bag_slot,
+            });
+            next.item = None;
+        }
+    }
+
     // The server answered a request to give an item. The sheet of the character that the
     // client controls comes only when the client asks.
+    if *equips != book.equips {
+        *equips = book.equips;
+        if let Some(reason) = equip_refusal(book.equip_cause) {
+            notice.show(reason.to_string(), time.elapsed_secs_f64());
+        }
+        // The server sends the sheet of a companion again. Its own character, the client asks for.
+        if let (true, Some(char_id)) = (next.open, next.picked) {
+            if Some(char_id) == scene.snapshot.self_char_id {
+                ask(CompanionRequest::View { char_id });
+            }
+        }
+    }
     if *gives != book.gives {
         *gives = book.gives;
         if let Some(reason) = give_refusal(book.give_cause) {

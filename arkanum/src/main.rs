@@ -249,6 +249,7 @@ fn main() -> Result<()> {
         .init_resource::<menu::GameMenu>()
         .init_resource::<world::WorldUi>()
         .init_resource::<library::Library>()
+        .init_resource::<target_frame::WatchState>()
         .init_resource::<texts::Texts>()
         .init_resource::<sets::MacroRun>()
         .init_resource::<marks::MarksUi>()
@@ -465,6 +466,8 @@ fn main() -> Result<()> {
             targeting::tell_target_system,
             target_frame::update_target_frame,
             target_frame::update_target_foe,
+            target_frame::watch_target_system,
+            target_frame::update_target_watch,
             target_frame::update_notice,
             kuluu_render::hud::target_pointer::update_target_pointer,
         )

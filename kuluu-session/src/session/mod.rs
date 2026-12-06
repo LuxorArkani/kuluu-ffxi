@@ -319,7 +319,9 @@ pub async fn run(
             };
 
             emit_stage(&event_tx, Stage::LobbyHandshake);
-            let lobby = LobbyClient::new(cfg.server.clone(), cfg.data_port, cfg.view_port);
+            // A server that takes loader version 3 has TLS on the lobby connections also.
+            let lobby = LobbyClient::new(cfg.server.clone(), cfg.data_port, cfg.view_port)
+                .with_tls(crate::auth_client::resolve_client_version(None)[0] >= 3);
             let mut key3 = [0u8; 20];
             for (i, b) in key3.iter_mut().enumerate() {
                 *b = ((i as u8).wrapping_mul(KEY3_SEED_MULTIPLIER)) ^ KEY3_SEED_XOR;

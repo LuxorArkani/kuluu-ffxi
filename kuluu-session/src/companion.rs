@@ -32,6 +32,7 @@ const KIND_CALLED: u8 = 10;
 const KIND_SETTING: u8 = 11;
 const KIND_RULES: u8 = 12;
 const KIND_PAGE: u8 = 13;
+const KIND_EQUIPPED: u8 = 14;
 
 const PAGE_SERIAL_OFFSET: usize = 2;
 const PAGE_PART_OFFSET: usize = 4;
@@ -65,6 +66,11 @@ const LOOTED_SLOT_OFFSET: usize = 8;
 
 const ORDERED_CAUSE_OFFSET: usize = 2;
 const ORDERED_ID_OFFSET: usize = 4;
+
+const EQUIPPED_CAUSE_OFFSET: usize = 2;
+const EQUIPPED_SLOT_OFFSET: usize = 3;
+const EQUIPPED_ID_OFFSET: usize = 4;
+const EQUIPPED_ITEM_OFFSET: usize = 8;
 
 const GIVEN_CAUSE_OFFSET: usize = 2;
 const GIVEN_FROM_OFFSET: usize = 4;
@@ -177,6 +183,14 @@ pub enum CompanionRequest {
         quantity: u32,
         to: u32,
     },
+    /// That character wears the item at that place of its bags. Bag slot 0 takes off the item of
+    /// that equip slot. The server answers with `CompanionUpdate::Equipped`.
+    Equip {
+        char_id: u32,
+        equip_slot: u8,
+        container: u8,
+        bag_slot: u8,
+    },
     /// Tell one companion what to do now. Only an order to attack uses the enemy.
     Order {
         char_id: u32,
@@ -281,6 +295,12 @@ impl CompanionRequest {
                 quantity,
                 to,
             } => format!("!!give {from} {container} {slot} {quantity} {to}"),
+            CompanionRequest::Equip {
+                char_id,
+                equip_slot,
+                container,
+                bag_slot,
+            } => format!("!!equip {char_id} {equip_slot} {container} {bag_slot}"),
             CompanionRequest::Order {
                 char_id,
                 order,
@@ -333,6 +353,14 @@ pub enum CompanionUpdate {
         cause: u8,
         from: u32,
         to: u32,
+    },
+    /// The answer to a request to equip an item. Cause 0 is a slot that changed. The item is
+    /// the item that the slot has now, 0 when it is empty.
+    Equipped {
+        cause: u8,
+        slot: u8,
+        char_id: u32,
+        item_id: u16,
     },
     /// The answer to an order. Cause 0 is an order that the companion does.
     Ordered {
@@ -556,6 +584,12 @@ pub fn decode(body: &[u8]) -> Option<CompanionUpdate> {
             cause: *body.get(GIVEN_CAUSE_OFFSET)?,
             from: u32_at(body, GIVEN_FROM_OFFSET)?,
             to: u32_at(body, GIVEN_TO_OFFSET)?,
+        }),
+        KIND_EQUIPPED => Some(CompanionUpdate::Equipped {
+            cause: *body.get(EQUIPPED_CAUSE_OFFSET)?,
+            slot: *body.get(EQUIPPED_SLOT_OFFSET)?,
+            char_id: u32_at(body, EQUIPPED_ID_OFFSET)?,
+            item_id: u16_at(body, EQUIPPED_ITEM_OFFSET)?,
         }),
         KIND_ORDERED => Some(CompanionUpdate::Ordered {
             cause: *body.get(ORDERED_CAUSE_OFFSET)?,
@@ -936,6 +970,32 @@ mod tests {
                 cause: 3,
                 from: 2,
                 to: 5
+            })
+        );
+    }
+
+    #[test]
+    fn the_equip_line_and_its_answer() {
+        let equip = CompanionRequest::Equip {
+            char_id: 5,
+            equip_slot: 4,
+            container: 8,
+            bag_slot: 12,
+        };
+        assert_eq!(equip.line(), "!!equip 5 4 8 12");
+        let mut body = vec![0u8; 12];
+        body[KIND_OFFSET] = KIND_EQUIPPED;
+        body[EQUIPPED_CAUSE_OFFSET] = 4;
+        body[EQUIPPED_SLOT_OFFSET] = 4;
+        body[EQUIPPED_ID_OFFSET..EQUIPPED_ID_OFFSET + 4].copy_from_slice(&5u32.to_le_bytes());
+        body[EQUIPPED_ITEM_OFFSET..EQUIPPED_ITEM_OFFSET + 2].copy_from_slice(&12_552u16.to_le_bytes());
+        assert_eq!(
+            decode(&body),
+            Some(CompanionUpdate::Equipped {
+                cause: 4,
+                slot: 4,
+                char_id: 5,
+                item_id: 12_552
             })
         );
     }

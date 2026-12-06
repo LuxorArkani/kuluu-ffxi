@@ -909,6 +909,13 @@ pub struct CompanionBook {
     /// 2 the item is not there or is in use, 3 the other character has no room for it.
     #[serde(default)]
     pub give_cause: u8,
+    /// The number of answers of the server to a request to equip an item.
+    #[serde(default)]
+    pub equips: u32,
+    /// The cause of the last answer: 0 the slot changed, 1 the character is not with the player,
+    /// 2 it can not change it now, 3 no equipment at that place, 4 the character can not use it.
+    #[serde(default)]
+    pub equip_cause: u8,
     /// The number of answers of the server to an order for a companion.
     #[serde(default)]
     pub orders: u32,
